@@ -1,4 +1,4 @@
-use iced::widget::{Id, row, scrollable, text, text_editor};
+use iced::widget::{Id, Space, row, scrollable, text, text_editor};
 use iced::{Alignment, Element, Font, Length, Pixels, Size, border, widget::text::LineHeight};
 
 use crate::app::Message;
@@ -101,10 +101,16 @@ fn tab_binding(press: text_editor::KeyPress) -> Option<text_editor::Binding<Mess
         .then(|| text_editor::Binding::Sequence(vec![text_editor::Binding::Insert(' '); 4]))
 }
 
+/// Empty space between the line numbers and the text.
+const GUTTER_GAP: f32 = 16.0;
+
+fn digits(lines: usize) -> usize {
+    lines.to_string().len().max(2)
+}
+
 /// Width of the line-number column for a file with `lines` lines.
 pub fn gutter_width(lines: usize) -> f32 {
-    let digits = lines.to_string().len().max(2);
-    digits as f32 * CHAR_WIDTH + 2.0 * PAD
+    digits(lines) as f32 * CHAR_WIDTH + GUTTER_GAP
 }
 
 /// The editor sized to the space it is given, which only `responsive` knows.
@@ -156,8 +162,9 @@ fn build<'a>(buffer: &'a Buffer, s: Settings, p: Palette, size: Size) -> Element
                 .line_height(LineHeight::Absolute(Pixels(LINE_HEIGHT)))
                 .color(p.dim)
                 .align_x(iced::alignment::Horizontal::Right)
-                .width(gutter_width(lines)),
+                .width(digits(lines) as f32 * CHAR_WIDTH),
         );
+        body = body.push(Space::new().width(GUTTER_GAP));
     }
     let longest = buffer.content.lines().map(|l| display_cols(&l.text)).max().unwrap_or(0);
     let gutter = if gutter_on { gutter_width(lines) } else { 0.0 };
