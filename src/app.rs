@@ -112,9 +112,7 @@ impl App {
         match message {
             Message::Edit(action) => {
                 // The scrollable owns scrolling unless the editor wraps and scrolls itself.
-                if let text_editor::Action::Scroll { lines } = action
-                    && !self.settings.wrap
-                {
+                if let text_editor::Action::Scroll { lines } = action {
                     let dy = lines as f32 * editor::LINE_HEIGHT;
                     return iced::widget::operation::scroll_by(
                         editor::scroll_id(),
@@ -136,9 +134,7 @@ impl App {
                     buffer.dirty |= action.is_edit();
                     buffer.content.perform(action);
                 }
-                if !self.settings.wrap {
-                    return self.follow_cursor();
-                }
+                return self.follow_cursor();
             }
             Message::Scrolled { x, y, width, height } => self.viewport = (x, y, width, height),
             Message::Undo | Message::Redo if self.tabs[self.active].read_only => {}
@@ -464,7 +460,14 @@ impl App {
         let content = &self.tabs[self.active].content;
         let at = content.cursor().position;
         let (x, y, width, height) = self.viewport;
-        let y = editor::follow_target(at.line, y, height);
+        let row = if self.settings.wrap && width > 0.0 {
+            let cols = ((width - 2.0 * editor::PAD) / editor::CHAR_WIDTH) as usize;
+            let lines: Vec<String> = content.lines().map(|l| l.text.to_string()).collect();
+            editor::visual_row(lines.iter().map(String::as_str), at.line, at.column, cols)
+        } else {
+            at.line
+        };
+        let y = editor::follow_target(row, y, height);
         // The column is a byte offset into the line.
         let before = content
             .line(at.line)

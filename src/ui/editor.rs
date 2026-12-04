@@ -27,6 +27,21 @@ pub struct Settings {
     pub font: Font,
 }
 
+/// The screen row of the cursor when lines wrap every `cols` columns: each line takes as many rows
+/// as it needs, and the cursor sits `col` bytes into line `line`.
+// ponytail: counts columns, not words, so word wrap makes this a few rows short on long texts.
+pub fn visual_row<'a>(lines: impl Iterator<Item = &'a str>, line: usize, col: usize, cols: usize) -> usize {
+    let cols = cols.max(1);
+    let mut row = 0;
+    for (i, text) in lines.enumerate() {
+        if i == line {
+            return row + text.get(..col).map_or(0, display_cols) / cols;
+        }
+        row += display_cols(text).div_ceil(cols).max(1);
+    }
+    row
+}
+
 /// Where to scroll so the cursor's line is visible, or `None` if it already is.
 pub fn follow_target(line: usize, top: f32, height: f32) -> Option<f32> {
     let line_top = line as f32 * LINE_HEIGHT;
@@ -128,19 +143,11 @@ fn build<'a>(buffer: &'a Buffer, s: Settings, p: Palette, size: Size) -> Element
             selection: p.selection,
         });
 
-    // With wrapping the visual line count is unknown here, so the editor scrolls itself and has
-    // no gutter or thin scrollbar; see the ledger.
-    if s.wrap {
-        return editor
-            .height(Length::Fill)
-            .padding(PAD)
-            .wrapping(text::Wrapping::WordOrGlyph)
-            .into();
-    }
-
     let lines = buffer.content.line_count();
     let mut body = row![].align_y(Alignment::Start);
-    if s.gutter {
+    // Wrapped lines span several rows, so the line numbers would not match: no gutter then.
+    let gutter_on = s.gutter && !s.wrap;
+    if gutter_on {
         let numbers = (1..=lines).map(|n| n.to_string()).collect::<Vec<_>>().join("\n");
         body = body.push(
             text(numbers)
@@ -153,17 +160,18 @@ fn build<'a>(buffer: &'a Buffer, s: Settings, p: Palette, size: Size) -> Element
         );
     }
     let longest = buffer.content.lines().map(|l| display_cols(&l.text)).max().unwrap_or(0);
-    let gutter = if s.gutter { gutter_width(lines) } else { 0.0 };
+    let gutter = if gutter_on { gutter_width(lines) } else { 0.0 };
     // At least the visible width, so a click right of a short line still lands in the editor.
     let (width, min_height) = body_extent(longest, gutter, size);
-    body = body.push(
+    let editor = editor.height(Length::Shrink).min_height(min_height).padding(0);
+    body = body.push(if s.wrap {
+        // The editor is as wide as the viewport and its text wraps there.
         editor
-            .height(Length::Shrink)
-            .min_height(min_height)
-            .width(Pixels(width))
-            .wrapping(text::Wrapping::None)
-            .padding(0),
-    );
+            .width(Pixels((size.width - 2.0 * PAD).max(0.0)))
+            .wrapping(text::Wrapping::Word)
+    } else {
+        editor.width(Pixels(width)).wrapping(text::Wrapping::None)
+    });
 
     scrollable(
         iced::widget::container(body)
@@ -177,15 +185,13 @@ fn build<'a>(buffer: &'a Buffer, s: Settings, p: Palette, size: Size) -> Element
     .id(scroll_id())
     .width(Length::Fill)
     .height(Length::Fill)
-    .direction(scrollable::Direction::Both {
-        vertical: scrollable::Scrollbar::new()
-            .width(SCROLLBAR)
-            .scroller_width(SCROLLBAR)
-            .margin(0),
-        horizontal: scrollable::Scrollbar::new()
-            .width(SCROLLBAR)
-            .scroller_width(SCROLLBAR)
-            .margin(0),
+    .direction(if s.wrap {
+        scrollable::Direction::Vertical(rail())
+    } else {
+        scrollable::Direction::Both {
+            vertical: rail(),
+            horizontal: rail(),
+        }
     })
     .on_scroll(|v| Message::Scrolled {
         x: v.absolute_offset().x,
@@ -195,6 +201,13 @@ fn build<'a>(buffer: &'a Buffer, s: Settings, p: Palette, size: Size) -> Element
     })
     .style(move |_, status| thin(&p, status))
     .into()
+}
+
+fn rail() -> scrollable::Scrollbar {
+    scrollable::Scrollbar::new()
+        .width(SCROLLBAR)
+        .scroller_width(SCROLLBAR)
+        .margin(0)
 }
 
 /// The rail is invisible until the pointer is over the editor.
@@ -295,5 +308,12 @@ mod tests {
             Some(text_editor::Binding::Sequence(v)) if v.len() == 4
         ));
         assert!(tab_binding(press(Modifiers::COMMAND)).is_none());
+    }
+
+    #[test]
+    fn wrapped_lines_take_several_rows() {
+        let text = ["abcdefghij", "ab"];
+        assert_eq!(visual_row(text.into_iter(), 0, 9, 4), 2);
+        assert_eq!(visual_row(text.into_iter(), 1, 0, 4), 3);
     }
 }

@@ -29,7 +29,7 @@ pub fn view<'a>(open: &'a Open, p: &Palette) -> Element<'a, Message> {
                 .on_press(Message::PaletteRun(i))
                 .style(move |_, status| button::Style {
                     background: (selected || status != button::Status::Active).then(|| p.hover.into()),
-                    text_color: if selected { p.accent } else { p.fg },
+                    text_color: if selected { p.accent_text } else { p.fg },
                     border: border::rounded(0),
                     ..button::Style::default()
                 }),

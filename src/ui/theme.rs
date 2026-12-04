@@ -18,6 +18,8 @@ pub struct Palette {
     pub dim: Color,
     pub border: Color,
     pub accent: Color,
+    /// The identity orange as text. On the light theme the palette asks for a darker variant.
+    pub accent_text: Color,
     pub selection: Color,
     pub hover: Color,
     pub string: Color,
@@ -37,6 +39,7 @@ impl Palette {
                 dim: Color::from_rgb8(0xDF, 0xDF, 0xE0),
                 border: Color::from_rgb8(0x48, 0x48, 0x48),
                 accent: Color::from_rgb8(0xFF, 0x9F, 0x43),
+                accent_text: Color::from_rgb8(0xFF, 0x9F, 0x43),
                 selection: Color::from_rgb8(0x52, 0x52, 0x53),
                 hover: Color::from_rgb8(0x2A, 0x2A, 0x2A),
                 string: Color::from_rgb8(0x25, 0xBE, 0x6A),
@@ -50,6 +53,7 @@ impl Palette {
                 dim: Color::from_rgb8(0x62, 0x62, 0x62),
                 border: Color::from_rgb8(0xC9, 0xC9, 0xC5),
                 accent: Color::from_rgb8(0xFF, 0x9F, 0x43),
+                accent_text: Color::from_rgb8(0xA8, 0x54, 0x00),
                 selection: Color::from_rgb8(0xD8, 0xD8, 0xD4),
                 hover: Color::from_rgb8(0xE5, 0xE5, 0xE2),
                 string: Color::from_rgb8(0x16, 0x86, 0x4A),
@@ -64,7 +68,7 @@ impl Palette {
             Kind::Comment | Kind::Punct => self.dim,
             Kind::String => self.string,
             Kind::Number => self.number,
-            Kind::Key => self.accent,
+            Kind::Key => self.accent_text,
             Kind::Heading => self.heading,
         }
     }
@@ -75,5 +79,18 @@ impl Palette {
             width: 1.0,
             radius: 0.0.into(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn orange_text_is_darker_only_on_the_light_theme() {
+        let (dark, light) = (Palette::of(Variant::Dark), Palette::of(Variant::Light));
+        assert_eq!(dark.accent_text, dark.accent);
+        assert_ne!(light.accent_text, light.accent);
+        assert_eq!(light.kind_color(Kind::Key), light.accent_text);
     }
 }

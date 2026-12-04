@@ -10,13 +10,13 @@ pub const HEIGHT: f32 = 24.0;
 pub fn view<'a>(buffer: &'a Buffer, notice: Option<&'a str>, p: &Palette) -> Element<'a, Message> {
     let p = *p;
     let position = buffer.content.cursor().position;
-    let mut bar = row![link("Paleta (Ctrl+P)", Message::OpenPalette, &p, p.accent)].align_y(Alignment::Center);
+    let mut bar = row![link("Paleta (Ctrl+P)", Message::OpenPalette, &p, p.accent_text)].align_y(Alignment::Center);
     if let Some(notice) = notice {
-        bar = bar.push(text(notice).size(12).color(p.accent));
+        bar = bar.push(text(notice).size(12).color(p.accent_text));
     }
     bar = bar.push(Space::new().width(Length::Fill));
     if buffer.read_only {
-        bar = bar.push(text("solo lectura").size(12).color(p.accent));
+        bar = bar.push(text("solo lectura").size(12).color(p.accent_text));
     }
     bar = bar
         .push(link(buffer.encoding.name(), Message::PickEncoding, &p, p.dim))

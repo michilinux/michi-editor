@@ -116,7 +116,7 @@ fn hline<'a>(p: &Palette) -> Element<'a, Message> {
 
 fn ask<'a>(label: &'a str, message: Message, p: &Palette) -> Element<'a, Message> {
     let p = *p;
-    button(text(label).size(12).color(p.accent))
+    button(text(label).size(12).color(p.accent_text))
         .padding([0, 4])
         .on_press(message)
         .style(move |_, status| flat(&p, status))

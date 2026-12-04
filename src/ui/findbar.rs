@@ -71,7 +71,7 @@ fn action<'a>(label: &'a str, message: Message, p: &Palette) -> Element<'a, Mess
             text_color: if status == button::Status::Active {
                 p.fg
             } else {
-                p.accent
+                p.accent_text
             },
             border: border::rounded(0),
             ..button::Style::default()
