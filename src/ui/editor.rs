@@ -11,7 +11,7 @@ pub const FONT_SIZE: f32 = 14.0;
 pub const LINE_HEIGHT: f32 = 20.0;
 /// Space around the text, inside the scrolled area.
 pub const PAD: f32 = 12.0;
-const SCROLLBAR: f32 = 6.0;
+const SCROLLBAR: f32 = 8.0;
 /// A monospace glyph's width at `FONT_SIZE`; the editor has no horizontal extent of its own, so its
 /// width is the longest line times this.
 pub const CHAR_WIDTH: f32 = FONT_SIZE * 0.6;

@@ -15,10 +15,11 @@ pub enum Command {
     ChangeSyntax,
     ReopenWithEncoding,
     SaveWithEncoding,
+    About,
 }
 
 impl Command {
-    pub const ALL: [Command; 9] = [
+    pub const ALL: [Command; 10] = [
         Command::Open,
         Command::SaveAs,
         Command::Find,
@@ -28,6 +29,7 @@ impl Command {
         Command::ChangeSyntax,
         Command::ReopenWithEncoding,
         Command::SaveWithEncoding,
+        Command::About,
     ];
 
     /// The key combination that runs the command, if it has one.
@@ -40,7 +42,7 @@ impl Command {
             Command::ChangeTheme => Some("Alt+T"),
             Command::ToggleWrap => Some("Alt+Z"),
             Command::ChangeSyntax => Some("Ctrl+K"),
-            Command::ReopenWithEncoding | Command::SaveWithEncoding => None,
+            Command::ReopenWithEncoding | Command::SaveWithEncoding | Command::About => None,
         }
     }
 
@@ -55,6 +57,7 @@ impl Command {
             Command::ChangeSyntax => "Cambiar sintaxis",
             Command::ReopenWithEncoding => "Reabrir con otra codificación…",
             Command::SaveWithEncoding => "Guardar con otra codificación…",
+            Command::About => "Acerca de michi-editor…",
         }
     }
 }
@@ -183,13 +186,14 @@ mod tests {
             | Command::ToggleWrap
             | Command::ChangeSyntax
             | Command::ReopenWithEncoding
-            | Command::SaveWithEncoding => 1,
+            | Command::SaveWithEncoding
+            | Command::About => 1,
         };
-        assert_eq!(Command::ALL.iter().map(|&c| counted(c)).sum::<usize>(), 9);
+        assert_eq!(Command::ALL.iter().map(|&c| counted(c)).sum::<usize>(), 10);
         let mut labels: Vec<_> = Command::ALL.iter().map(|c| c.label()).collect();
         labels.sort();
         labels.dedup();
-        assert_eq!(labels.len(), 9);
+        assert_eq!(labels.len(), 10);
     }
 
     #[test]

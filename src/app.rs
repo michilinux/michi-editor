@@ -13,7 +13,7 @@ use crate::syntax::Syntax;
 use crate::ui::editor::{self, Settings};
 use crate::ui::findbar;
 use crate::ui::theme::{Palette, Variant};
-use crate::ui::{palette as palette_ui, statusbar, tabbar};
+use crate::ui::{about, palette as palette_ui, statusbar, tabbar};
 
 pub struct App {
     tabs: Vec<Buffer>,
@@ -21,6 +21,7 @@ pub struct App {
     palette: Palette,
     variant: Variant,
     open_palette: Option<palette::Open>,
+    about: bool,
     /// The tab whose unsaved changes are being asked about.
     closing: Option<usize>,
     find: Option<findbar::State>,
@@ -56,6 +57,7 @@ pub enum Message {
     PaletteMove(i32),
     PaletteRun(usize),
     PaletteClose,
+    AboutClose,
     FindOpen(bool),
     FindQuery(String),
     FindNext,
@@ -103,6 +105,7 @@ impl App {
             palette: Palette::of(config.theme),
             variant: config.theme,
             open_palette: None,
+            about: false,
             closing: None,
             find: None,
             config,
@@ -184,8 +187,11 @@ impl App {
             }
             Message::PaletteRun(i) => return self.run_palette(i),
             // Esc closes the palette if it is open, and otherwise the find bar.
+            Message::AboutClose => self.about = false,
             Message::PaletteClose => {
-                if self.open_palette.take().is_none() {
+                if self.about {
+                    self.about = false;
+                } else if self.open_palette.take().is_none() {
                     self.find = None;
                 }
             }
@@ -418,6 +424,7 @@ impl App {
             Command::ChangeTheme => return self.show_palette(Step::Theme),
             Command::ChangeSyntax => return self.show_palette(Step::Syntax),
             Command::SaveWithEncoding => return self.show_palette(Step::SaveEncoding),
+            Command::About => self.about = true,
         }
         Task::none()
     }
@@ -534,6 +541,9 @@ impl App {
         let mut layers = stack![page, resize_handles()];
         if let Some(open) = &self.open_palette {
             layers = layers.push(palette_ui::view(open, &p));
+        }
+        if self.about {
+            layers = layers.push(about::view(&p));
         }
         layers.into()
     }
@@ -936,5 +946,14 @@ mod tests {
         let (mut app, _) = App::with_config(Config::default(), None);
         let _ = app.update(Message::Run(Command::ToggleWrap));
         assert!(app.settings.wrap);
+    }
+
+    #[test]
+    fn about_opens_from_its_command_and_escape_closes_it() {
+        let (mut app, _) = App::with_config(Config::default(), None);
+        let _ = app.update(Message::Run(Command::About));
+        assert!(app.about);
+        let _ = app.update(Message::PaletteClose);
+        assert!(!app.about);
     }
 }
