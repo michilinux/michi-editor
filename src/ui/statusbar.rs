@@ -1,0 +1,53 @@
+use iced::widget::{Space, button, container, row, text};
+use iced::{Alignment, Element, Length, border};
+
+use crate::app::Message;
+use crate::buffer::Buffer;
+use crate::ui::theme::Palette;
+
+pub const HEIGHT: f32 = 24.0;
+
+pub fn view<'a>(buffer: &'a Buffer, notice: Option<&'a str>, p: &Palette) -> Element<'a, Message> {
+    let p = *p;
+    let position = buffer.content.cursor().position;
+    let mut bar = row![link("Paleta (Ctrl+P)", Message::OpenPalette, &p)].align_y(Alignment::Center);
+    if let Some(notice) = notice {
+        bar = bar.push(text(notice).size(12).color(p.accent));
+    }
+    bar = bar.push(Space::new().width(Length::Fill));
+    if buffer.read_only {
+        bar = bar.push(text("solo lectura").size(12).color(p.accent));
+    }
+    bar = bar
+        .push(link(buffer.encoding.name(), Message::PickEncoding, &p))
+        .push(text(buffer.eol.label()).size(12).color(p.dim))
+        .push(link(buffer.syntax.name(), Message::PickSyntax, &p))
+        .push(
+            text(format!("Ln {}, Col {}", position.line + 1, position.column + 1))
+                .size(12)
+                .color(p.dim),
+        );
+    container(bar.spacing(14).padding([0, 12]))
+        .height(HEIGHT)
+        .center_y(HEIGHT)
+        .style(move |_| container::Style {
+            background: Some(p.bg.into()),
+            border: p.edge(),
+            ..container::Style::default()
+        })
+        .into()
+}
+
+fn link<'a>(label: &'a str, message: Message, p: &Palette) -> Element<'a, Message> {
+    let p = *p;
+    button(text(label).size(12))
+        .padding([0, 4])
+        .on_press(message)
+        .style(move |_, status| button::Style {
+            background: (status != button::Status::Active).then(|| p.hover.into()),
+            text_color: if status == button::Status::Active { p.dim } else { p.fg },
+            border: border::rounded(0),
+            ..button::Style::default()
+        })
+        .into()
+}

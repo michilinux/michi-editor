@@ -4,8 +4,8 @@ use iced::{Element, Length, Task, window};
 
 use crate::buffer::{Buffer, close_tab};
 use crate::ui::editor::{self, Settings};
-use crate::ui::tabbar;
 use crate::ui::theme::{Palette, Variant};
+use crate::ui::{statusbar, tabbar};
 
 pub struct App {
     tabs: Vec<Buffer>,
@@ -14,6 +14,8 @@ pub struct App {
     settings: Settings,
     /// Scroll offset and size of the editor's viewport, as last reported.
     viewport: (f32, f32, f32),
+    /// A message for the status bar, such as a failed save.
+    notice: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -22,6 +24,9 @@ pub enum Message {
     Scrolled { y: f32, width: f32, height: f32 },
     ToggleGutter,
     ToggleWrap,
+    OpenPalette,
+    PickSyntax,
+    PickEncoding,
     SelectTab(usize),
     CloseTab(usize),
     NewTab,
@@ -43,6 +48,7 @@ impl App {
                 wrap: false,
             },
             viewport: (0.0, 0.0, 0.0),
+            notice: None,
         };
         (app, Task::none())
     }
@@ -72,6 +78,8 @@ impl App {
             Message::Scrolled { y, width, height } => self.viewport = (y, width, height),
             Message::ToggleGutter => self.settings.gutter = !self.settings.gutter,
             Message::ToggleWrap => self.settings.wrap = !self.settings.wrap,
+            // The palette arrives in its own task; these only open it there.
+            Message::OpenPalette | Message::PickSyntax | Message::PickEncoding => {}
             Message::SelectTab(i) => self.active = i,
             Message::CloseTab(i) => close_tab(&mut self.tabs, &mut self.active, i),
             Message::NewTab => {
@@ -114,7 +122,11 @@ impl App {
     pub fn view(&self) -> Element<'_, Message> {
         let p = self.palette;
         let editor = editor::view(&self.tabs[self.active], self.settings, self.viewport.1, &p);
-        let page = column![tabbar::view(&self.tabs, self.active, &p), editor];
+        let page = column![
+            tabbar::view(&self.tabs, self.active, &p),
+            editor,
+            statusbar::view(&self.tabs[self.active], self.notice.as_deref(), &p)
+        ];
         stack![page, resize_handles()].into()
     }
 }
