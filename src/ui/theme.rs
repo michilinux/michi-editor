@@ -25,30 +25,35 @@ pub struct Palette {
 
 impl Palette {
     pub fn of(variant: Variant) -> Palette {
+        // Michi Carbonfox (michilinux-pkgs/shared/themes). Syntax colours are the functional ones:
+        // strings are success, numbers info, headings turquoise.
         match variant {
             Variant::Dark => Palette {
-                bg: Color::from_rgb8(0x14, 0x14, 0x16),
-                fg: Color::from_rgb8(0xE6, 0xE6, 0xE6),
-                dim: Color::from_rgb8(0x7A, 0x7A, 0x80),
-                border: Color::from_rgb8(0x2E, 0x2E, 0x33),
-                accent: Color::from_rgb8(0x4D, 0xA3, 0xFF),
-                selection: Color::from_rgb8(0x26, 0x4F, 0x78),
-                hover: Color::from_rgb8(0x20, 0x20, 0x24),
-                string: Color::from_rgb8(0x8F, 0xCB, 0x7A),
-                number: Color::from_rgb8(0xE5, 0xA0, 0x5B),
-                heading: Color::from_rgb8(0xC5, 0x8B, 0xE8),
+                bg: Color::from_rgb8(0x16, 0x16, 0x16),
+                fg: Color::from_rgb8(0xF2, 0xF4, 0xF8),
+                // The secondary text (#DFDFE0) at 60% over the background, so the gutter and
+                // punctuation sit visibly below the primary text.
+                dim: Color::from_rgb8(0x8F, 0x8F, 0x90),
+                border: Color::from_rgb8(0x48, 0x48, 0x48),
+                accent: Color::from_rgb8(0xFF, 0x9F, 0x43),
+                selection: Color::from_rgb8(0x52, 0x52, 0x53),
+                hover: Color::from_rgb8(0x2A, 0x2A, 0x2A),
+                string: Color::from_rgb8(0x25, 0xBE, 0x6A),
+                number: Color::from_rgb8(0x78, 0xA9, 0xFF),
+                heading: Color::from_rgb8(0x3D, 0xDB, 0xD9),
             },
             Variant::Light => Palette {
-                bg: Color::from_rgb8(0xFA, 0xFA, 0xFA),
-                fg: Color::from_rgb8(0x1A, 0x1A, 0x1C),
-                dim: Color::from_rgb8(0x80, 0x80, 0x86),
-                border: Color::from_rgb8(0xD0, 0xD0, 0xD4),
-                accent: Color::from_rgb8(0x00, 0x66, 0xCC),
-                selection: Color::from_rgb8(0xB3, 0xD7, 0xFF),
-                hover: Color::from_rgb8(0xEC, 0xEC, 0xEE),
-                string: Color::from_rgb8(0x1E, 0x7A, 0x34),
-                number: Color::from_rgb8(0xB3, 0x5A, 0x00),
-                heading: Color::from_rgb8(0x8A, 0x2B, 0xB5),
+                bg: Color::from_rgb8(0xF4, 0xF4, 0xF2),
+                fg: Color::from_rgb8(0x24, 0x24, 0x24),
+                dim: Color::from_rgb8(0x62, 0x62, 0x62),
+                border: Color::from_rgb8(0xC9, 0xC9, 0xC5),
+                // The palette allows a darker orange for small text on light backgrounds.
+                accent: Color::from_rgb8(0xA8, 0x54, 0x00),
+                selection: Color::from_rgb8(0xD8, 0xD8, 0xD4),
+                hover: Color::from_rgb8(0xE5, 0xE5, 0xE2),
+                string: Color::from_rgb8(0x16, 0x86, 0x4A),
+                number: Color::from_rgb8(0x28, 0x68, 0xB2),
+                heading: Color::from_rgb8(0x16, 0x8F, 0x8D),
             },
         }
     }
