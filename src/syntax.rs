@@ -127,7 +127,7 @@ fn starts_number(line: &str, i: usize) -> bool {
 }
 
 fn toml(line: &str, state: &mut State, ini: bool, out: &mut Out) {
-    let mut pos = 0;
+    let mut pos;
     if let Mode::MultilineString(delim) = state.mode {
         match line.find(delim) {
             Some(i) => {
