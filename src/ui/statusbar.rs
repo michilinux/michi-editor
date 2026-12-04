@@ -12,7 +12,11 @@ pub fn view<'a>(buffer: &'a Buffer, notice: Option<&'a str>, p: &Palette) -> Ele
     let position = buffer.content.cursor().position;
     let mut bar = row![link("Paleta (Ctrl+P)", Message::OpenPalette, &p, p.accent_text)].align_y(Alignment::Center);
     if let Some(notice) = notice {
-        bar = bar.push(text(notice).size(12).color(p.accent_text));
+        bar = bar.push(
+            text(notice)
+                .size(12)
+                .color(if is_error(notice) { p.error } else { p.dim }),
+        );
     }
     bar = bar.push(sep(&p)).push(Space::new().width(Length::Fill));
     if buffer.read_only {
@@ -42,6 +46,11 @@ pub fn view<'a>(buffer: &'a Buffer, notice: Option<&'a str>, p: &Palette) -> Ele
         .into()
 }
 
+/// Every notice is a failure except the count after a replace-all, which starts with a number.
+fn is_error(notice: &str) -> bool {
+    !notice.starts_with(|c: char| c.is_ascii_digit())
+}
+
 /// A 1px vertical divider between status items.
 fn sep<'a>(p: &Palette) -> Element<'a, Message> {
     let color = p.border;
@@ -65,4 +74,16 @@ fn link<'a>(label: &'a str, message: Message, p: &Palette, color: iced::Color) -
             ..button::Style::default()
         })
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failures_are_errors_and_the_replace_count_is_not() {
+        assert!(is_error("No se pudo guardar a.txt: permiso denegado"));
+        assert!(is_error("Archivo binario en solo lectura: no se puede guardar"));
+        assert!(!is_error("3 reemplazos"));
+    }
 }

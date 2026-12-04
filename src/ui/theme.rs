@@ -20,6 +20,7 @@ pub struct Palette {
     pub accent: Color,
     /// The identity orange as text. On the light theme the palette asks for a darker variant.
     pub accent_text: Color,
+    pub error: Color,
     pub selection: Color,
     pub hover: Color,
     pub string: Color,
@@ -40,6 +41,7 @@ impl Palette {
                 border: Color::from_rgb8(0x48, 0x48, 0x48),
                 accent: Color::from_rgb8(0xFF, 0x9F, 0x43),
                 accent_text: Color::from_rgb8(0xFF, 0x9F, 0x43),
+                error: Color::from_rgb8(0xEE, 0x53, 0x96),
                 selection: Color::from_rgb8(0x52, 0x52, 0x53),
                 hover: Color::from_rgb8(0x2A, 0x2A, 0x2A),
                 string: Color::from_rgb8(0x25, 0xBE, 0x6A),
@@ -54,6 +56,7 @@ impl Palette {
                 border: Color::from_rgb8(0xC9, 0xC9, 0xC5),
                 accent: Color::from_rgb8(0xFF, 0x9F, 0x43),
                 accent_text: Color::from_rgb8(0xA8, 0x54, 0x00),
+                error: Color::from_rgb8(0xD9, 0x36, 0x78),
                 selection: Color::from_rgb8(0xD8, 0xD8, 0xD4),
                 hover: Color::from_rgb8(0xE5, 0xE5, 0xE2),
                 string: Color::from_rgb8(0x16, 0x86, 0x4A),
