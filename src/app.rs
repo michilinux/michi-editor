@@ -4,7 +4,7 @@ use iced::{Element, Length, Task, window};
 
 use std::path::PathBuf;
 
-use crate::buffer::{Buffer, SaveError, close_tab};
+use crate::buffer::{Buffer, EditKind, SaveError, close_tab};
 use crate::files;
 use crate::find;
 use crate::palette::{self, Command, Step};
@@ -36,6 +36,8 @@ pub enum Message {
     Scrolled { y: f32, width: f32, height: f32 },
     ToggleGutter,
     ToggleWrap,
+    Undo,
+    Redo,
     OpenPalette,
     PickSyntax,
     PickEncoding,
@@ -107,6 +109,16 @@ impl App {
                 }
                 let buffer = &mut self.tabs[self.active];
                 if !(action.is_edit() && buffer.read_only) {
+                    if let text_editor::Action::Edit(edit) = &action {
+                        buffer.before_edit(match edit {
+                            text_editor::Edit::Insert(_) => Some(EditKind::Typing),
+                            text_editor::Edit::Backspace => Some(EditKind::Backspace),
+                            text_editor::Edit::Delete => Some(EditKind::Delete),
+                            _ => None,
+                        });
+                    } else {
+                        buffer.moved();
+                    }
                     buffer.dirty |= action.is_edit();
                     buffer.content.perform(action);
                 }
@@ -115,6 +127,15 @@ impl App {
                 }
             }
             Message::Scrolled { y, width, height } => self.viewport = (y, width, height),
+            Message::Undo | Message::Redo if self.tabs[self.active].read_only => {}
+            Message::Undo => {
+                self.tabs[self.active].undo();
+                return self.follow_cursor();
+            }
+            Message::Redo => {
+                self.tabs[self.active].redo();
+                return self.follow_cursor();
+            }
             Message::ToggleGutter => self.settings.gutter = !self.settings.gutter,
             Message::ToggleWrap => self.settings.wrap = !self.settings.wrap,
             Message::OpenPalette => return self.show_palette(Step::Commands),
@@ -290,6 +311,8 @@ impl App {
             let (line, column) = find::position(&text, off);
             iced::widget::text_editor::Position { line, column }
         };
+        self.tabs[self.active].moved();
+        let content = &mut self.tabs[self.active].content;
         content.move_to(iced::widget::text_editor::Cursor {
             position: pos(range.end),
             selection: Some(pos(range.start)),
@@ -325,6 +348,7 @@ impl App {
         }
         let (text, count) = find::replace_all(&buffer.content.text(), &find.query, &find.with);
         if count > 0 {
+            buffer.checkpoint();
             buffer.content = iced::widget::text_editor::Content::with_text(&text);
             buffer.dirty = true;
         }
@@ -399,6 +423,12 @@ impl App {
             Event::KeyPressed { key, modifiers, .. } => match key.as_ref() {
                 Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("l") => Some(Message::ToggleGutter),
                 Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("p") => Some(Message::OpenPalette),
+                Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("z") => Some(if modifiers.shift() {
+                    Message::Redo
+                } else {
+                    Message::Undo
+                }),
+                Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("y") => Some(Message::Redo),
                 Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("f") => {
                     Some(Message::FindOpen(false))
                 }
@@ -608,5 +638,51 @@ mod tests {
         let _ = app.update(Message::ReplaceOne);
         assert_eq!(app.tabs[0].content.text(), "b a a\n");
         assert_eq!(app.tabs[0].content.selection().as_deref(), Some("a"));
+    }
+
+    fn type_text(app: &mut App, text: &str) {
+        for c in text.chars() {
+            let _ = app.update(Message::Edit(text_editor::Action::Edit(text_editor::Edit::Insert(c))));
+        }
+    }
+
+    #[test]
+    fn typing_a_run_is_one_undo_step_and_redo_brings_it_back() {
+        let (mut app, _) = App::new();
+        type_text(&mut app, "abc");
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.tabs[0].content.text(), "");
+        let _ = app.update(Message::Redo);
+        assert_eq!(app.tabs[0].content.text(), "abc");
+    }
+
+    #[test]
+    fn moving_the_cursor_splits_typing_into_two_undo_steps() {
+        let (mut app, _) = App::new();
+        type_text(&mut app, "a");
+        let _ = app.update(Message::Edit(text_editor::Action::Move(text_editor::Motion::Home)));
+        type_text(&mut app, "b");
+        assert_eq!(app.tabs[0].content.text(), "ba");
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.tabs[0].content.text(), "a");
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.tabs[0].content.text(), "");
+    }
+
+    #[test]
+    fn replace_all_can_be_undone() {
+        let mut app = app_with("undo-rall", "a.txt", b"foo\n");
+        search(&mut app, "foo", "bar");
+        let _ = app.update(Message::ReplaceAll);
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.tabs[0].content.text(), "foo\n");
+    }
+
+    #[test]
+    fn undo_does_nothing_on_a_read_only_buffer() {
+        let mut app = app_with("undo-ro", "b.bin", b"a\0b");
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.tabs[0].content.text(), "a\0b");
+        assert!(!app.tabs[0].dirty);
     }
 }
