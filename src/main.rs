@@ -1,6 +1,7 @@
 mod app;
 mod buffer;
 mod encoding;
+mod ui;
 
 use iced::window;
 
