@@ -22,18 +22,22 @@ pub fn view<'a>(open: &'a Open, p: &Palette) -> Element<'a, Message> {
     let mut list = column![].width(Length::Fill);
     for (row, &i) in visible.iter().take(ROWS).enumerate() {
         let selected = row == open.selected;
-        list = list.push(
-            button(text(labels[i].clone()).size(13))
-                .width(Length::Fill)
-                .padding([5, 12])
-                .on_press(Message::PaletteRun(i))
-                .style(move |_, status| button::Style {
-                    background: (selected || status != button::Status::Active).then(|| p.hover.into()),
-                    text_color: if selected { p.accent_text } else { p.fg },
-                    border: border::rounded(0),
-                    ..button::Style::default()
-                }),
-        );
+        // The 2px orange marker is a layer over the row's left edge, as on the tabs.
+        let marker = container(Space::new().width(2.0).height(Length::Fill)).style(move |_| container::Style {
+            background: selected.then(|| p.accent.into()),
+            ..container::Style::default()
+        });
+        let entry = button(text(labels[i].clone()).size(13))
+            .width(Length::Fill)
+            .padding([5, 12])
+            .on_press(Message::PaletteRun(i))
+            .style(move |_, status| button::Style {
+                background: (selected || status != button::Status::Active).then(|| p.hover.into()),
+                text_color: if selected { p.accent_text } else { p.fg },
+                border: border::rounded(0),
+                ..button::Style::default()
+            });
+        list = list.push(stack![entry, marker]);
     }
     if visible.is_empty() {
         list = list.push(container(text("Sin resultados").size(13).color(p.dim)).padding([5, 12]));
