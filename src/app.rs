@@ -84,9 +84,12 @@ impl App {
 
     pub fn with_config(config: Config, config_path: Option<PathBuf>) -> (App, Task<Message>) {
         // Leaked once at startup: iced wants a 'static family name.
-        let font = config.font.as_deref().map_or(iced::Font::MONOSPACE, |name| {
-            iced::Font::with_name(Box::leak(name.to_string().into_boxed_str()))
-        });
+        let font = config
+            .font
+            .as_deref()
+            .map_or(iced::Font::with_name("Noto Sans Mono"), |name| {
+                iced::Font::with_name(Box::leak(name.to_string().into_boxed_str()))
+            });
         let app = App {
             tabs: vec![Buffer::empty()],
             active: 0,
@@ -461,7 +464,12 @@ impl App {
         let at = content.cursor().position;
         let (x, y, width, height) = self.viewport;
         let row = if self.settings.wrap && width > 0.0 {
-            let cols = ((width - 2.0 * editor::PAD) / editor::CHAR_WIDTH) as usize;
+            let gutter = if self.settings.gutter {
+                editor::gutter_width(content.line_count())
+            } else {
+                0.0
+            };
+            let cols = ((width - 2.0 * editor::PAD - gutter) / editor::CHAR_WIDTH) as usize;
             let lines: Vec<String> = content.lines().map(|l| l.text.to_string()).collect();
             editor::visual_row(lines.iter().map(String::as_str), at.line, at.column, cols)
         } else {

@@ -27,6 +27,21 @@ pub struct Settings {
     pub font: Font,
 }
 
+/// The line-number column: a number per line, and blank rows under it for the rows a wrapped line
+/// takes beyond the first.
+pub fn gutter_numbers(lines: impl Iterator<Item = String>, cols: Option<usize>) -> String {
+    let mut out = String::new();
+    for (i, line) in lines.enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        out.push_str(&(i + 1).to_string());
+        let rows = cols.map_or(1, |c| display_cols(&line).div_ceil(c).max(1));
+        out.extend(std::iter::repeat_n('\n', rows - 1));
+    }
+    out
+}
+
 /// The screen row of the cursor when lines wrap every `cols` columns: each line takes as many rows
 /// as it needs, and the cursor sits `col` bytes into line `line`.
 // ponytail: counts columns, not words, so word wrap makes this a few rows short on long texts.
@@ -151,10 +166,14 @@ fn build<'a>(buffer: &'a Buffer, s: Settings, p: Palette, size: Size) -> Element
 
     let lines = buffer.content.line_count();
     let mut body = row![].align_y(Alignment::Start);
-    // Wrapped lines span several rows, so the line numbers would not match: no gutter then.
-    let gutter_on = s.gutter && !s.wrap;
+    let gutter_on = s.gutter;
+    // Text columns per row when lines wrap, so the numbers can skip a row per continuation.
+    let wrap_cols = s.wrap.then(|| {
+        let text_width = size.width - 2.0 * PAD - gutter_width(lines);
+        ((text_width / CHAR_WIDTH) as usize).max(1)
+    });
     if gutter_on {
-        let numbers = (1..=lines).map(|n| n.to_string()).collect::<Vec<_>>().join("\n");
+        let numbers = gutter_numbers(buffer.content.lines().map(|l| l.text.to_string()), wrap_cols);
         body = body.push(
             text(numbers)
                 .font(s.font)
@@ -174,8 +193,8 @@ fn build<'a>(buffer: &'a Buffer, s: Settings, p: Palette, size: Size) -> Element
     body = body.push(if s.wrap {
         // The editor is as wide as the viewport and its text wraps there.
         editor
-            .width(Pixels((size.width - 2.0 * PAD).max(0.0)))
-            .wrapping(text::Wrapping::Word)
+            .width(Pixels(wrap_cols.map_or(0.0, |c| c as f32 * CHAR_WIDTH) + 1.0))
+            .wrapping(text::Wrapping::Glyph)
     } else {
         editor.width(Pixels(width)).wrapping(text::Wrapping::None)
     });
@@ -322,5 +341,12 @@ mod tests {
         let text = ["abcdefghij", "ab"];
         assert_eq!(visual_row(text.into_iter(), 0, 9, 4), 2);
         assert_eq!(visual_row(text.into_iter(), 1, 0, 4), 3);
+    }
+
+    #[test]
+    fn a_wrapped_line_leaves_blank_rows_in_the_gutter() {
+        let lines = || ["abcdefghij".to_string(), "ab".to_string()].into_iter();
+        assert_eq!(gutter_numbers(lines(), None), "1\n2");
+        assert_eq!(gutter_numbers(lines(), Some(4)), "1\n\n\n2");
     }
 }
