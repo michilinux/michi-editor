@@ -1,0 +1,126 @@
+use std::path::PathBuf;
+
+use encoding_rs::{Encoding, UTF_8};
+use iced::widget::text_editor;
+
+use crate::encoding::{self, Eol};
+
+pub struct Buffer {
+    pub path: Option<PathBuf>,
+    pub content: text_editor::Content,
+    pub encoding: &'static Encoding,
+    pub bom: bool,
+    pub eol: Eol,
+    pub dirty: bool,
+    /// Binary files are shown lossily and can never be written back.
+    pub read_only: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum SaveError {
+    ReadOnly,
+    Unmappable(Vec<char>),
+}
+
+impl Buffer {
+    pub fn empty() -> Buffer {
+        Buffer {
+            path: None,
+            content: text_editor::Content::new(),
+            encoding: UTF_8,
+            bom: false,
+            eol: Eol::Lf,
+            dirty: false,
+            read_only: false,
+        }
+    }
+
+    pub fn from_bytes(path: PathBuf, bytes: &[u8]) -> Buffer {
+        let d = encoding::decode(bytes);
+        Buffer {
+            path: Some(path),
+            content: text_editor::Content::with_text(&d.text),
+            encoding: d.encoding,
+            bom: d.bom,
+            eol: d.eol,
+            dirty: false,
+            read_only: d.binary,
+        }
+    }
+
+    pub fn to_bytes(&self) -> Result<Vec<u8>, SaveError> {
+        if self.read_only {
+            return Err(SaveError::ReadOnly);
+        }
+        encoding::encode(&self.content.text(), self.encoding, self.bom, self.eol)
+            .map_err(|u| SaveError::Unmappable(u.chars))
+    }
+}
+
+/// Removes tab `i`. Closing the last tab leaves one empty buffer, and `active` keeps pointing at
+/// the same buffer unless that buffer is the one closed.
+pub fn close_tab(tabs: &mut Vec<Buffer>, active: &mut usize, i: usize) {
+    tabs.remove(i);
+    if tabs.is_empty() {
+        tabs.push(Buffer::empty());
+    }
+    if i < *active {
+        *active -= 1;
+    }
+    *active = (*active).min(tabs.len() - 1);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn named(name: &str) -> Buffer {
+        Buffer::from_bytes(PathBuf::from(name), b"")
+    }
+
+    #[test]
+    fn to_bytes_on_read_only_errors() {
+        let b = Buffer::from_bytes("x.bin".into(), b"ab\0cd");
+        assert!(b.read_only);
+        assert_eq!(b.to_bytes(), Err(SaveError::ReadOnly));
+    }
+
+    #[test]
+    fn from_bytes_preserves_encoding_on_to_bytes() {
+        let bytes = b"caf\xe9 au lait, cr\xe8me br\xfbl\xe9e et \xe0 la carte\r\n";
+        let b = Buffer::from_bytes("x.txt".into(), bytes);
+        assert_eq!(b.to_bytes().unwrap(), bytes);
+    }
+
+    #[test]
+    fn trailing_newline_survives_a_roundtrip() {
+        let b = Buffer::from_bytes("x.txt".into(), b"a\nb\n");
+        assert_eq!(b.to_bytes().unwrap(), b"a\nb\n");
+    }
+
+    #[test]
+    fn close_last_tab_leaves_empty_buffer() {
+        let mut tabs = vec![named("a")];
+        let mut active = 0;
+        close_tab(&mut tabs, &mut active, 0);
+        assert_eq!(tabs.len(), 1);
+        assert!(tabs[0].path.is_none());
+        assert_eq!(active, 0);
+    }
+
+    #[test]
+    fn close_before_active_keeps_active_buffer() {
+        let mut tabs = vec![named("a"), named("b"), named("c")];
+        let mut active = 2;
+        close_tab(&mut tabs, &mut active, 0);
+        assert_eq!(tabs[active].path.as_deref(), Some("c".as_ref()));
+    }
+
+    #[test]
+    fn close_active_last_tab_selects_the_previous() {
+        let mut tabs = vec![named("a"), named("b")];
+        let mut active = 1;
+        close_tab(&mut tabs, &mut active, 1);
+        assert_eq!(tabs[active].path.as_deref(), Some("a".as_ref()));
+    }
+}
