@@ -50,10 +50,10 @@ pub fn decode_as(bytes: &[u8], enc: &'static Encoding) -> Decoded {
 
 fn decode_with(bytes: &[u8], enc: &'static Encoding) -> Decoded {
     let bom = Encoding::for_bom(bytes).is_some_and(|(found, _)| found == enc);
-    // Invalid sequences become U+FFFD; the caller opens such a file read-only if it is binary.
-    let (text, _) = enc.decode_with_bom_removal(bytes);
+    // Invalid sequences become U+FFFD, so the view would not match the file: it opens read-only.
+    let (text, had_errors) = enc.decode_with_bom_removal(bytes);
     // UTF-16 text is full of NUL bytes without being binary.
-    let binary = enc != UTF_16LE && enc != UTF_16BE && bytes.contains(&0);
+    let binary = had_errors || (enc != UTF_16LE && enc != UTF_16BE && bytes.contains(&0));
 
     let crlf = text.matches("\r\n").count();
     let lf = text.matches('\n').count() - crlf;
@@ -194,5 +194,14 @@ mod tests {
     fn decode_as_reopens_with_another_encoding() {
         let d = decode_as(b"caf\xe9", WINDOWS_1252);
         assert_eq!(d.text, "café");
+    }
+
+    #[test]
+    fn bytes_the_encoding_cannot_decode_are_not_editable() {
+        // Latin-1 "café" read as UTF-8 would show U+FFFD and lose the é if saved.
+        assert!(decode_as(b"caf\xe9", UTF_8).binary);
+        // An odd-length "UTF-16" file has a dangling byte.
+        assert!(decode_as(b"a\0b", UTF_16LE).binary);
+        assert!(!decode_as("café".as_bytes(), UTF_8).binary);
     }
 }
