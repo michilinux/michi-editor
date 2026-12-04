@@ -1,0 +1,21 @@
+mod app;
+
+use iced::window;
+
+fn main() -> iced::Result {
+    iced::application(app::App::new, app::App::update, app::App::view)
+        .title("michi-editor")
+        .window(window::Settings {
+            size: iced::Size::new(960.0, 640.0),
+            min_size: Some(iced::Size::new(640.0, 400.0)),
+            position: window::Position::Centered,
+            // No compositor decorations: the tab bar is the title bar.
+            decorations: false,
+            platform_specific: window::settings::PlatformSpecific {
+                application_id: "io.github.michilinux.MichiEditor".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .run()
+}
