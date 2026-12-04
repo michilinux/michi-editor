@@ -14,14 +14,18 @@ pub fn view<'a>(buffer: &'a Buffer, notice: Option<&'a str>, p: &Palette) -> Ele
     if let Some(notice) = notice {
         bar = bar.push(text(notice).size(12).color(p.accent_text));
     }
-    bar = bar.push(Space::new().width(Length::Fill));
+    bar = bar.push(sep(&p)).push(Space::new().width(Length::Fill));
     if buffer.read_only {
         bar = bar.push(text("solo lectura").size(12).color(p.accent_text));
     }
     bar = bar
+        .push(sep(&p))
         .push(link(buffer.encoding.name(), Message::PickEncoding, &p, p.dim))
+        .push(sep(&p))
         .push(text(buffer.eol.label()).size(12).color(p.dim))
+        .push(sep(&p))
         .push(link(buffer.syntax.name(), Message::PickSyntax, &p, p.fg))
+        .push(sep(&p))
         .push(
             text(format!("Ln {}, Col {}", position.line + 1, position.column + 1))
                 .size(12)
@@ -33,6 +37,17 @@ pub fn view<'a>(buffer: &'a Buffer, notice: Option<&'a str>, p: &Palette) -> Ele
         .style(move |_| container::Style {
             background: Some(p.surface.into()),
             border: p.edge(),
+            ..container::Style::default()
+        })
+        .into()
+}
+
+/// A 1px vertical divider between status items.
+fn sep<'a>(p: &Palette) -> Element<'a, Message> {
+    let color = p.border;
+    container(Space::new().width(1.0).height(14.0))
+        .style(move |_| container::Style {
+            background: Some(color.into()),
             ..container::Style::default()
         })
         .into()
