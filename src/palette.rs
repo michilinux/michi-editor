@@ -53,6 +53,8 @@ pub enum Step {
     Syntax,
     SaveEncoding,
     ReopenEncoding,
+    /// What the status bar's encoding label offers: reopen or convert.
+    EncodingChoice,
 }
 
 pub const ENCODINGS: [&Encoding; 14] = [
@@ -98,6 +100,10 @@ impl Open {
             Step::Syntax => crate::syntax::Syntax::ALL
                 .iter()
                 .map(|s| s.name().to_string())
+                .collect(),
+            Step::EncodingChoice => [Command::ReopenWithEncoding, Command::SaveWithEncoding]
+                .iter()
+                .map(|c| c.label().to_string())
                 .collect(),
             Step::SaveEncoding | Step::ReopenEncoding => ENCODINGS.iter().map(|e| e.name().to_string()).collect(),
         }

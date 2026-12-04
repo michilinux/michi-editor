@@ -30,6 +30,8 @@ fn main() -> iced::Result {
         position: window::Position::Centered,
         // No compositor decorations: the tab bar is the title bar.
         decorations: false,
+        // Closing asks about unsaved tabs first; the app closes the window itself.
+        exit_on_close_request: false,
         platform_specific: window::settings::PlatformSpecific {
             application_id: "io.github.michilinux.MichiEditor".into(),
             ..Default::default()

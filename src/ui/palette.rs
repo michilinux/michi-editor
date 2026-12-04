@@ -6,7 +6,8 @@ use crate::palette::Open;
 use crate::ui::theme::Palette;
 
 const WIDTH: f32 = 480.0;
-const ROWS: usize = 8;
+/// Enough for the longest list (the encodings), so nothing is hidden below the fold.
+pub const ROWS: usize = 16;
 
 pub fn input_id() -> iced::widget::Id {
     iced::widget::Id::new("palette-input")

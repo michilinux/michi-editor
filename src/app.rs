@@ -153,7 +153,7 @@ impl App {
             Message::ToggleGutter => self.settings.gutter = !self.settings.gutter,
             Message::OpenPalette => return self.show_palette(Step::Commands),
             Message::PickSyntax => return self.show_palette(Step::Syntax),
-            Message::PickEncoding => return self.show_palette(Step::SaveEncoding),
+            Message::PickEncoding => return self.show_palette(Step::EncodingChoice),
             Message::PaletteQuery(query) => {
                 if let Some(open) = &mut self.open_palette {
                     open.query = query;
@@ -162,7 +162,7 @@ impl App {
             }
             Message::PaletteMove(delta) => {
                 if let Some(open) = &mut self.open_palette {
-                    let shown = open.visible().len().min(8);
+                    let shown = open.visible().len().min(palette_ui::ROWS);
                     open.selected = (open.selected as i32 + delta).clamp(0, shown.max(1) as i32 - 1) as usize;
                 }
             }
@@ -209,11 +209,10 @@ impl App {
             Message::FindClose => self.find = None,
             Message::SelectTab(i) => self.active = i,
             Message::CloseTab(i) if self.tabs[i].dirty => self.closing = Some(i),
-            Message::CloseTab(i) => close_tab(&mut self.tabs, &mut self.active, i),
+            Message::CloseTab(i) => self.remove_tab(i),
             Message::CloseActive => return self.update(Message::CloseTab(self.active)),
             Message::CloseDiscard(i) => {
-                self.closing = None;
-                close_tab(&mut self.tabs, &mut self.active, i);
+                self.remove_tab(i);
             }
             Message::CloseSave(i) => return self.save(i),
             Message::CloseCancel => self.closing = None,
@@ -234,13 +233,30 @@ impl App {
             }
             Message::WindowMinimize => return window::oldest().and_then(|id| window::minimize(id, true)),
             Message::WindowMaximize => return window::oldest().and_then(window::toggle_maximize),
-            Message::WindowClose => return window::oldest().and_then(window::close),
+            // Unsaved work is asked about, tab by tab, before the window goes.
+            Message::WindowClose => match self.tabs.iter().position(|t| t.dirty) {
+                Some(i) => {
+                    self.active = i;
+                    self.closing = Some(i);
+                }
+                None => return window::oldest().and_then(window::close),
+            },
             Message::WindowDrag => return window::oldest().and_then(window::drag),
             Message::WindowResize(direction) => {
                 return window::oldest().and_then(move |id| window::drag_resize(id, direction));
             }
         }
         Task::none()
+    }
+
+    /// Closes tab `i`, keeping the close prompt on the tab it was asked about.
+    fn remove_tab(&mut self, i: usize) {
+        close_tab(&mut self.tabs, &mut self.active, i);
+        self.closing = match self.closing {
+            Some(c) if c == i => None,
+            Some(c) if c > i => Some(c - 1),
+            other => other,
+        };
     }
 
     /// Opens every path, keeping going past one that fails and reporting all the failures.
@@ -294,8 +310,7 @@ impl App {
                 self.tabs[i].dirty = false;
                 self.notice = None;
                 if self.closing == Some(i) {
-                    self.closing = None;
-                    close_tab(&mut self.tabs, &mut self.active, i);
+                    self.remove_tab(i);
                 }
             }
             Err(e) => self.notice = Some(format!("No se pudo guardar {}: {e}", path.display())),
@@ -425,6 +440,14 @@ impl App {
                     None => self.notice = Some("Guarda o descarta los cambios antes de reabrir".into()),
                 }
             }
+            Step::EncodingChoice => {
+                return self.show_palette(if i == 0 {
+                    Step::ReopenEncoding
+                } else {
+                    Step::SaveEncoding
+                });
+            }
+            Step::SaveEncoding if buffer.read_only => {}
             Step::SaveEncoding => {
                 let enc = palette::ENCODINGS[i];
                 // A UTF-16 file without a BOM cannot be told from binary, so it gets one.
@@ -448,39 +471,18 @@ impl App {
     }
 
     pub fn subscription(&self) -> iced::Subscription<Message> {
-        use iced::keyboard::{Event, Key, key::Named};
-        iced::keyboard::listen().filter_map(|event| match event {
-            Event::KeyPressed { key, modifiers, .. } => match key.as_ref() {
-                Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("l") => Some(Message::ToggleGutter),
-                Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("p") => Some(Message::OpenPalette),
-                Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("z") => Some(if modifiers.shift() {
-                    Message::Redo
-                } else {
-                    Message::Undo
-                }),
-                Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("y") => Some(Message::Redo),
-                Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("f") => {
-                    Some(Message::FindOpen(false))
-                }
-                Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("h") => {
-                    Some(Message::FindOpen(true))
-                }
-                Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("o") => Some(Message::OpenDialog),
-                Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("n") => Some(Message::NewTab),
-                Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("w") => Some(Message::CloseActive),
-                Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("s") => Some(if modifiers.shift() {
-                    Message::SaveAs
-                } else {
-                    Message::Save
-                }),
-                Key::Named(Named::Tab) if modifiers.command() => Some(Message::NextTab),
-                Key::Named(Named::Escape) => Some(Message::PaletteClose),
-                Key::Named(Named::ArrowUp) => Some(Message::PaletteMove(-1)),
-                Key::Named(Named::ArrowDown) => Some(Message::PaletteMove(1)),
-                _ => None,
-            },
+        use iced::event::{self, Event, Status};
+        use iced::keyboard;
+        // A focused text field handles Esc itself, so this listens to captured events too and
+        // `shortcut` decides which of them still count.
+        let keys = event::listen_with(|event, status, _| match event {
+            Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
+                shortcut(&key, modifiers, status == Status::Captured)
+            }
             _ => None,
-        })
+        });
+        let close = iced::window::close_requests().map(|_| Message::WindowClose);
+        iced::Subscription::batch([keys, close])
     }
 
     pub fn view(&self) -> Element<'_, Message> {
@@ -497,6 +499,42 @@ impl App {
             layers = layers.push(palette_ui::view(open, &p));
         }
         layers.into()
+    }
+}
+
+/// The message a key press stands for. `captured` is true when a widget (a text field) already
+/// handled it: only Esc still counts then, so Ctrl+Z inside the find bar stays the field's own.
+fn shortcut(key: &iced::keyboard::Key, modifiers: iced::keyboard::Modifiers, captured: bool) -> Option<Message> {
+    use iced::keyboard::{Key, key::Named};
+    if let Key::Named(Named::Escape) = key {
+        return Some(Message::PaletteClose);
+    }
+    if captured {
+        return None;
+    }
+    match key.as_ref() {
+        Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("l") => Some(Message::ToggleGutter),
+        Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("p") => Some(Message::OpenPalette),
+        Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("z") => Some(if modifiers.shift() {
+            Message::Redo
+        } else {
+            Message::Undo
+        }),
+        Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("y") => Some(Message::Redo),
+        Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("f") => Some(Message::FindOpen(false)),
+        Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("h") => Some(Message::FindOpen(true)),
+        Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("o") => Some(Message::OpenDialog),
+        Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("n") => Some(Message::NewTab),
+        Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("w") => Some(Message::CloseActive),
+        Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("s") => Some(if modifiers.shift() {
+            Message::SaveAs
+        } else {
+            Message::Save
+        }),
+        Key::Named(Named::Tab) if modifiers.command() => Some(Message::NextTab),
+        Key::Named(Named::ArrowUp) => Some(Message::PaletteMove(-1)),
+        Key::Named(Named::ArrowDown) => Some(Message::PaletteMove(1)),
+        _ => None,
     }
 }
 
@@ -760,5 +798,71 @@ mod tests {
         assert_eq!(app.tabs[0].content.text(), "b a\n");
         let _ = app.update(Message::Undo);
         assert_eq!(app.tabs[0].content.text(), "a a\n");
+    }
+
+    fn dirty_tab(app: &mut App, text: &str) {
+        let mut b = Buffer::empty();
+        b.content = text_editor::Content::with_text(text);
+        b.dirty = true;
+        app.tabs.push(b);
+    }
+
+    #[test]
+    fn the_close_prompt_stays_with_its_tab_when_another_tab_closes() {
+        let (mut app, _) = App::with_config(Config::default(), None);
+        dirty_tab(&mut app, "b");
+        dirty_tab(&mut app, "precious");
+        let _ = app.update(Message::CloseTab(1));
+        let _ = app.update(Message::CloseTab(0)); // the clean start tab goes away
+        assert_eq!(app.closing, Some(0));
+        assert_eq!(app.tabs[0].content.text(), "b");
+    }
+
+    #[test]
+    fn closing_the_window_with_unsaved_work_asks_about_that_tab() {
+        let (mut app, _) = App::with_config(Config::default(), None);
+        dirty_tab(&mut app, "unsaved");
+        let _ = app.update(Message::WindowClose);
+        assert_eq!((app.closing, app.active), (Some(1), 1));
+    }
+
+    #[test]
+    fn the_encoding_label_offers_both_reopening_and_saving() {
+        let (mut app, _) = App::with_config(Config::default(), None);
+        let _ = app.update(Message::PickEncoding);
+        assert_eq!(app.open_palette.as_ref().unwrap().step, Step::EncodingChoice);
+        let _ = app.update(Message::PaletteRun(0));
+        assert_eq!(app.open_palette.as_ref().unwrap().step, Step::ReopenEncoding);
+    }
+
+    #[test]
+    fn saving_a_read_only_view_with_another_encoding_changes_nothing() {
+        let (mut app, _) = App::with_config(Config::default(), None);
+        app.tabs[0].read_only = true;
+        let _ = app.show_palette(Step::SaveEncoding);
+        let _ = app.run_palette(1);
+        assert!(!app.tabs[0].dirty);
+    }
+
+    #[test]
+    fn the_palette_shows_every_command_and_encoding_without_scrolling() {
+        assert!(palette_ui::ROWS >= Command::ALL.len());
+        assert!(palette_ui::ROWS >= palette::ENCODINGS.len());
+    }
+
+    #[test]
+    fn escape_closes_even_when_a_text_field_handled_it() {
+        use iced::keyboard::{Key, Modifiers, key::Named};
+        let esc = Key::Named(Named::Escape);
+        assert!(matches!(
+            shortcut(&esc, Modifiers::empty(), true),
+            Some(Message::PaletteClose)
+        ));
+        let z = Key::Character("z".into());
+        assert!(
+            shortcut(&z, Modifiers::COMMAND, true).is_none(),
+            "a field's own Ctrl+Z is not ours"
+        );
+        assert!(matches!(shortcut(&z, Modifiers::COMMAND, false), Some(Message::Undo)));
     }
 }
