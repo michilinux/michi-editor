@@ -3,14 +3,18 @@ use iced::widget::{column, container, mouse_area, scrollable, stack};
 use iced::{Element, Length, Task, window};
 
 use crate::buffer::{Buffer, close_tab};
+use crate::palette::{self, Command, Step};
+use crate::syntax::Syntax;
 use crate::ui::editor::{self, Settings};
 use crate::ui::theme::{Palette, Variant};
-use crate::ui::{statusbar, tabbar};
+use crate::ui::{palette as palette_ui, statusbar, tabbar};
 
 pub struct App {
     tabs: Vec<Buffer>,
     active: usize,
     palette: Palette,
+    variant: Variant,
+    open_palette: Option<palette::Open>,
     settings: Settings,
     /// Scroll offset and size of the editor's viewport, as last reported.
     viewport: (f32, f32, f32),
@@ -27,6 +31,11 @@ pub enum Message {
     OpenPalette,
     PickSyntax,
     PickEncoding,
+    PaletteQuery(String),
+    PaletteSubmit,
+    PaletteMove(i32),
+    PaletteRun(usize),
+    PaletteClose,
     SelectTab(usize),
     CloseTab(usize),
     NewTab,
@@ -43,6 +52,8 @@ impl App {
             tabs: vec![Buffer::empty()],
             active: 0,
             palette: Palette::of(Variant::Dark),
+            variant: Variant::Dark,
+            open_palette: None,
             settings: Settings {
                 gutter: false,
                 wrap: false,
@@ -78,8 +89,32 @@ impl App {
             Message::Scrolled { y, width, height } => self.viewport = (y, width, height),
             Message::ToggleGutter => self.settings.gutter = !self.settings.gutter,
             Message::ToggleWrap => self.settings.wrap = !self.settings.wrap,
-            // The palette arrives in its own task; these only open it there.
-            Message::OpenPalette | Message::PickSyntax | Message::PickEncoding => {}
+            Message::OpenPalette => return self.show_palette(Step::Commands),
+            Message::PickSyntax => return self.show_palette(Step::Syntax),
+            Message::PickEncoding => return self.show_palette(Step::SaveEncoding),
+            Message::PaletteQuery(query) => {
+                if let Some(open) = &mut self.open_palette {
+                    open.query = query;
+                    open.selected = 0;
+                }
+            }
+            Message::PaletteMove(delta) => {
+                if let Some(open) = &mut self.open_palette {
+                    let shown = open.visible().len().min(8);
+                    open.selected = (open.selected as i32 + delta).clamp(0, shown.max(1) as i32 - 1) as usize;
+                }
+            }
+            Message::PaletteSubmit => {
+                let chosen = self
+                    .open_palette
+                    .as_ref()
+                    .and_then(|o| o.visible().get(o.selected).copied());
+                if let Some(i) = chosen {
+                    return self.run_palette(i);
+                }
+            }
+            Message::PaletteRun(i) => return self.run_palette(i),
+            Message::PaletteClose => self.open_palette = None,
             Message::SelectTab(i) => self.active = i,
             Message::CloseTab(i) => close_tab(&mut self.tabs, &mut self.active, i),
             Message::NewTab => {
@@ -97,6 +132,40 @@ impl App {
         Task::none()
     }
 
+    fn show_palette(&mut self, step: Step) -> Task<Message> {
+        self.open_palette = Some(palette::Open::new(step));
+        iced::widget::operation::focus(palette_ui::input_id())
+    }
+
+    /// Runs entry `i` of the palette's current list: a command, or the choice in a second step.
+    fn run_palette(&mut self, i: usize) -> Task<Message> {
+        let Some(open) = self.open_palette.take() else {
+            return Task::none();
+        };
+        let buffer = &mut self.tabs[self.active];
+        match open.step {
+            Step::Commands => match Command::ALL[i] {
+                Command::ToggleWrap => self.settings.wrap = !self.settings.wrap,
+                Command::ChangeTheme => return self.show_palette(Step::Theme),
+                Command::ChangeSyntax => return self.show_palette(Step::Syntax),
+                Command::SaveWithEncoding => return self.show_palette(Step::SaveEncoding),
+            },
+            Step::Theme => {
+                self.variant = if i == 0 { Variant::Dark } else { Variant::Light };
+                self.palette = Palette::of(self.variant);
+            }
+            Step::Syntax => buffer.syntax = Syntax::ALL[i],
+            Step::SaveEncoding => {
+                let enc = palette::ENCODINGS[i];
+                // A UTF-16 file without a BOM cannot be told from binary, so it gets one.
+                buffer.bom = enc == encoding_rs::UTF_16LE || enc == encoding_rs::UTF_16BE;
+                buffer.encoding = enc;
+                buffer.dirty = true;
+            }
+        }
+        Task::none()
+    }
+
     fn follow_cursor(&self) -> Task<Message> {
         let line = self.tabs[self.active].content.cursor().position.line;
         match editor::follow_target(line, self.viewport.0, self.viewport.2) {
@@ -109,12 +178,16 @@ impl App {
     }
 
     pub fn subscription(&self) -> iced::Subscription<Message> {
+        use iced::keyboard::{Event, Key, key::Named};
         iced::keyboard::listen().filter_map(|event| match event {
-            iced::keyboard::Event::KeyPressed { key, modifiers, .. }
-                if modifiers.command() && key.as_ref() == iced::keyboard::Key::Character("l") =>
-            {
-                Some(Message::ToggleGutter)
-            }
+            Event::KeyPressed { key, modifiers, .. } => match key.as_ref() {
+                Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("l") => Some(Message::ToggleGutter),
+                Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("p") => Some(Message::OpenPalette),
+                Key::Named(Named::Escape) => Some(Message::PaletteClose),
+                Key::Named(Named::ArrowUp) => Some(Message::PaletteMove(-1)),
+                Key::Named(Named::ArrowDown) => Some(Message::PaletteMove(1)),
+                _ => None,
+            },
             _ => None,
         })
     }
@@ -127,7 +200,11 @@ impl App {
             editor,
             statusbar::view(&self.tabs[self.active], self.notice.as_deref(), &p)
         ];
-        stack![page, resize_handles()].into()
+        let mut layers = stack![page, resize_handles()];
+        if let Some(open) = &self.open_palette {
+            layers = layers.push(palette_ui::view(open, &p));
+        }
+        layers.into()
     }
 }
 
