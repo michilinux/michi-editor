@@ -13,15 +13,26 @@ pub fn view<'a>(tabs: &'a [Buffer], active: usize, closing: Option<usize>, p: &P
     for (i, buffer) in tabs.iter().enumerate() {
         let is_active = i == active;
         let marker = if buffer.dirty { "•" } else { "×" };
-        let label = row![
-            text(buffer.title())
-                .size(13)
-                .color(if is_active { p.fg } else { p.dim }),
-            button(text(marker).size(13).color(p.dim))
-                .padding([0, 4])
-                .on_press(Message::CloseTab(i))
-                .style(move |_, status| flat(&p, status)),
-        ]
+        let title = text(buffer.title())
+            .size(13)
+            .color(if is_active { p.fg } else { p.dim });
+        // A tab being closed with unsaved changes asks right there, without a modal.
+        let label = if closing == Some(i) {
+            row![
+                title,
+                ask("Guardar", Message::CloseSave(i), &p),
+                ask("Descartar", Message::CloseDiscard(i), &p),
+                ask("Cancelar", Message::CloseCancel, &p),
+            ]
+        } else {
+            row![
+                title,
+                button(text(marker).size(13).color(p.dim))
+                    .padding([0, 4])
+                    .on_press(Message::CloseTab(i))
+                    .style(move |_, status| flat(&p, status)),
+            ]
+        }
         .spacing(8)
         .align_y(Alignment::Center);
         let tab = container(label)
