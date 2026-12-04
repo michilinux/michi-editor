@@ -221,7 +221,7 @@ impl App {
             Message::CloseCancel => self.closing = None,
             Message::NextTab => self.active = (self.active + 1) % self.tabs.len(),
             Message::OpenDialog => return Task::perform(files::pick_open(), Message::PickedOpen),
-            Message::PickedOpen(paths) => paths.into_iter().for_each(|p| self.open_path(p)),
+            Message::PickedOpen(paths) => self.open_all(paths),
             Message::Save => return self.save(self.active),
             Message::SaveAs => return self.save_as(self.active),
             Message::PickedSave(i, Some(path)) if i < self.tabs.len() => {
@@ -243,6 +243,16 @@ impl App {
             }
         }
         Task::none()
+    }
+
+    /// Opens every path, keeping going past one that fails and reporting all the failures.
+    pub fn open_all(&mut self, paths: Vec<PathBuf>) {
+        let mut errors = Vec::new();
+        for path in paths {
+            self.open_path(path);
+            errors.extend(self.notice.take());
+        }
+        self.notice = (!errors.is_empty()).then(|| errors.join("; "));
     }
 
     /// Opens `path` in a new tab, or in the starting empty tab if it was never touched.
@@ -729,5 +739,17 @@ mod tests {
                 .unwrap()
                 .starts_with("No se pudo guardar la configuración")
         );
+    }
+
+    #[test]
+    fn a_path_that_cannot_open_does_not_stop_the_others() {
+        let dir = scratch("cli");
+        fs::write(dir.join("a.txt"), "a").unwrap();
+        fs::write(dir.join("b.txt"), "b").unwrap();
+        let (mut app, _) = App::with_config(Config::default(), None);
+        app.open_all(vec![dir.join("a.txt"), dir.join("missing.txt"), dir.join("b.txt")]);
+        assert_eq!(app.tabs.len(), 2);
+        assert_eq!(app.active, 1);
+        assert!(app.notice.as_deref().unwrap().contains("missing.txt"));
     }
 }
