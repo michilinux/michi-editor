@@ -39,7 +39,6 @@ pub enum Message {
     Edit(text_editor::Action),
     Scrolled { y: f32, width: f32, height: f32 },
     ToggleGutter,
-    ToggleWrap,
     Undo,
     Redo,
     OpenPalette,
@@ -152,7 +151,6 @@ impl App {
                 return self.follow_cursor();
             }
             Message::ToggleGutter => self.settings.gutter = !self.settings.gutter,
-            Message::ToggleWrap => self.settings.wrap = !self.settings.wrap,
             Message::OpenPalette => return self.show_palette(Step::Commands),
             Message::PickSyntax => return self.show_palette(Step::Syntax),
             Message::PickEncoding => return self.show_palette(Step::SaveEncoding),
@@ -357,6 +355,7 @@ impl App {
                 .is_some_and(|r| r.len() == selected.len())
         {
             let with = find.with.clone();
+            buffer.checkpoint();
             buffer.content.perform(iced::widget::text_editor::Action::Edit(
                 iced::widget::text_editor::Edit::Paste(std::sync::Arc::new(with)),
             ));
@@ -407,10 +406,10 @@ impl App {
                 self.variant = if i == 0 { Variant::Dark } else { Variant::Light };
                 self.palette = Palette::of(self.variant);
                 self.config.theme = self.variant;
-                if let Some(path) = &self.config_path {
-                    if let Err(e) = config::save(path, &self.config) {
-                        self.notice = Some(format!("No se pudo guardar la configuración: {e}"));
-                    }
+                if let Some(path) = &self.config_path
+                    && let Err(e) = config::save(path, &self.config)
+                {
+                    self.notice = Some(format!("No se pudo guardar la configuración: {e}"));
                 }
             }
             Step::Syntax => buffer.syntax = Syntax::ALL[i],
@@ -751,5 +750,15 @@ mod tests {
         assert_eq!(app.tabs.len(), 2);
         assert_eq!(app.active, 1);
         assert!(app.notice.as_deref().unwrap().contains("missing.txt"));
+    }
+
+    #[test]
+    fn replace_one_can_be_undone() {
+        let mut app = app_with("undo-r1", "a.txt", b"a a\n");
+        search(&mut app, "a", "b");
+        let _ = app.update(Message::ReplaceOne);
+        assert_eq!(app.tabs[0].content.text(), "b a\n");
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.tabs[0].content.text(), "a a\n");
     }
 }
