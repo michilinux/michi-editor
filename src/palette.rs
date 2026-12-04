@@ -30,6 +30,20 @@ impl Command {
         Command::SaveWithEncoding,
     ];
 
+    /// The key combination that runs the command, if it has one.
+    pub fn shortcut(&self) -> Option<&'static str> {
+        match self {
+            Command::Open => Some("Ctrl+O"),
+            Command::SaveAs => Some("Ctrl+Shift+S"),
+            Command::Find => Some("Ctrl+F"),
+            Command::Replace => Some("Ctrl+H"),
+            Command::ChangeTheme => Some("Alt+T"),
+            Command::ToggleWrap => Some("Alt+Z"),
+            Command::ChangeSyntax => Some("Ctrl+K"),
+            Command::ReopenWithEncoding | Command::SaveWithEncoding => None,
+        }
+    }
+
     pub fn label(&self) -> &'static str {
         match self {
             Command::Open => "Abrir archivo…",
@@ -124,6 +138,16 @@ pub fn filter(query: &str, labels: &[String]) -> Vec<usize> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn no_two_commands_share_a_shortcut() {
+        let keys: Vec<_> = Command::ALL.iter().filter_map(Command::shortcut).collect();
+        let mut unique = keys.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(keys.len(), unique.len());
+        assert!(keys.len() >= 7);
+    }
+
     use super::*;
 
     fn labels() -> Vec<String> {

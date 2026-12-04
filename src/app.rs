@@ -37,10 +37,17 @@ pub struct App {
 #[derive(Debug, Clone)]
 pub enum Message {
     Edit(text_editor::Action),
-    Scrolled { x: f32, y: f32, width: f32, height: f32 },
+    Scrolled {
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+    },
     ToggleGutter,
     Undo,
     Redo,
+    /// A palette command, run from its key combination.
+    Run(Command),
     OpenPalette,
     PickSyntax,
     PickEncoding,
@@ -149,6 +156,7 @@ impl App {
                 self.tabs[self.active].redo();
                 return self.follow_cursor();
             }
+            Message::Run(command) => return self.run_command(command),
             Message::ToggleGutter => self.settings.gutter = !self.settings.gutter,
             Message::OpenPalette => return self.show_palette(Step::Commands),
             Message::PickSyntax => return self.show_palette(Step::Syntax),
@@ -398,6 +406,22 @@ impl App {
         iced::widget::operation::focus(palette_ui::input_id())
     }
 
+    fn run_command(&mut self, command: Command) -> Task<Message> {
+        self.open_palette = None;
+        match command {
+            Command::ToggleWrap => self.settings.wrap = !self.settings.wrap,
+            Command::Open => return self.update(Message::OpenDialog),
+            Command::SaveAs => return self.save_as(self.active),
+            Command::Find => return self.update(Message::FindOpen(false)),
+            Command::Replace => return self.update(Message::FindOpen(true)),
+            Command::ReopenWithEncoding => return self.show_palette(Step::ReopenEncoding),
+            Command::ChangeTheme => return self.show_palette(Step::Theme),
+            Command::ChangeSyntax => return self.show_palette(Step::Syntax),
+            Command::SaveWithEncoding => return self.show_palette(Step::SaveEncoding),
+        }
+        Task::none()
+    }
+
     /// Runs entry `i` of the palette's current list: a command, or the choice in a second step.
     fn run_palette(&mut self, i: usize) -> Task<Message> {
         let Some(open) = self.open_palette.take() else {
@@ -405,17 +429,7 @@ impl App {
         };
         let buffer = &mut self.tabs[self.active];
         match open.step {
-            Step::Commands => match Command::ALL[i] {
-                Command::ToggleWrap => self.settings.wrap = !self.settings.wrap,
-                Command::Open => return self.update(Message::OpenDialog),
-                Command::SaveAs => return self.save_as(self.active),
-                Command::Find => return self.update(Message::FindOpen(false)),
-                Command::Replace => return self.update(Message::FindOpen(true)),
-                Command::ReopenWithEncoding => return self.show_palette(Step::ReopenEncoding),
-                Command::ChangeTheme => return self.show_palette(Step::Theme),
-                Command::ChangeSyntax => return self.show_palette(Step::Syntax),
-                Command::SaveWithEncoding => return self.show_palette(Step::SaveEncoding),
-            },
+            Step::Commands => return self.run_command(Command::ALL[i]),
             Step::Theme => {
                 self.variant = if i == 0 { Variant::Dark } else { Variant::Light };
                 self.palette = Palette::of(self.variant);
@@ -535,7 +549,17 @@ fn shortcut(key: &iced::keyboard::Key, modifiers: iced::keyboard::Modifiers, cap
     if captured {
         return None;
     }
+    if modifiers.alt() && !modifiers.command() {
+        return match key.as_ref() {
+            Key::Character(c) if c.eq_ignore_ascii_case("t") => Some(Message::Run(Command::ChangeTheme)),
+            Key::Character(c) if c.eq_ignore_ascii_case("z") => Some(Message::Run(Command::ToggleWrap)),
+            _ => None,
+        };
+    }
     match key.as_ref() {
+        Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("k") => {
+            Some(Message::Run(Command::ChangeSyntax))
+        }
         Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("l") => Some(Message::ToggleGutter),
         Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("p") => Some(Message::OpenPalette),
         Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("z") => Some(if modifiers.shift() {
@@ -887,5 +911,30 @@ mod tests {
             "a field's own Ctrl+Z is not ours"
         );
         assert!(matches!(shortcut(&z, Modifiers::COMMAND, false), Some(Message::Undo)));
+    }
+
+    #[test]
+    fn alt_t_alt_z_and_ctrl_k_run_their_commands() {
+        use iced::keyboard::{Key, Modifiers};
+        let key = |c: &str, m| shortcut(&Key::Character(c.into()), m, false);
+        assert!(matches!(
+            key("z", Modifiers::ALT),
+            Some(Message::Run(Command::ToggleWrap))
+        ));
+        assert!(matches!(
+            key("t", Modifiers::ALT),
+            Some(Message::Run(Command::ChangeTheme))
+        ));
+        assert!(matches!(
+            key("k", Modifiers::COMMAND),
+            Some(Message::Run(Command::ChangeSyntax))
+        ));
+    }
+
+    #[test]
+    fn the_wrap_shortcut_toggles_word_wrap() {
+        let (mut app, _) = App::with_config(Config::default(), None);
+        let _ = app.update(Message::Run(Command::ToggleWrap));
+        assert!(app.settings.wrap);
     }
 }

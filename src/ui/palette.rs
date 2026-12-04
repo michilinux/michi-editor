@@ -1,13 +1,21 @@
-use iced::widget::{Space, button, column, container, mouse_area, opaque, stack, text, text_input};
+use iced::widget::{Space, button, column, container, mouse_area, opaque, row, stack, text, text_input};
 use iced::{Element, Length, border};
 
 use crate::app::Message;
-use crate::palette::Open;
+use crate::palette::{Open, Step};
 use crate::ui::theme::Palette;
 
 const WIDTH: f32 = 480.0;
 /// Enough for the longest list (the encodings), so nothing is hidden below the fold.
 pub const ROWS: usize = 16;
+
+/// The key combination shown at the right of entry `i`; only the command list has any.
+fn shortcut(open: &Open, i: usize) -> &'static str {
+    match open.step {
+        Step::Commands => crate::palette::Command::ALL[i].shortcut().unwrap_or(""),
+        _ => "",
+    }
+}
 
 pub fn input_id() -> iced::widget::Id {
     iced::widget::Id::new("palette-input")
@@ -23,20 +31,24 @@ pub fn view<'a>(open: &'a Open, p: &Palette) -> Element<'a, Message> {
     for (row, &i) in visible.iter().take(ROWS).enumerate() {
         let selected = row == open.selected;
         list = list.push(
-            button(text(labels[i].clone()).size(13))
-                .width(Length::Fill)
-                .padding([5, 12])
-                .on_press(Message::PaletteRun(i))
-                .style(move |_, status| button::Style {
-                    background: if selected {
-                        Some(p.accent_tint.into())
-                    } else {
-                        (status != button::Status::Active).then(|| p.hover.into())
-                    },
-                    text_color: p.fg,
-                    border: border::rounded(0),
-                    ..button::Style::default()
-                }),
+            button(row![
+                text(labels[i].clone()).size(13),
+                Space::new().width(Length::Fill),
+                text(shortcut(open, i)).size(11).color(p.dim),
+            ])
+            .width(Length::Fill)
+            .padding([5, 12])
+            .on_press(Message::PaletteRun(i))
+            .style(move |_, status| button::Style {
+                background: if selected {
+                    Some(p.accent_tint.into())
+                } else {
+                    (status != button::Status::Active).then(|| p.hover.into())
+                },
+                text_color: p.fg,
+                border: border::rounded(0),
+                ..button::Style::default()
+            }),
         );
     }
     if visible.is_empty() {
