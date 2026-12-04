@@ -2,7 +2,10 @@ use iced::widget::text_editor;
 use iced::widget::{column, container, mouse_area, scrollable, stack};
 use iced::{Element, Length, Task, window};
 
-use crate::buffer::{Buffer, close_tab};
+use std::path::PathBuf;
+
+use crate::buffer::{Buffer, SaveError, close_tab};
+use crate::files;
 use crate::palette::{self, Command, Step};
 use crate::syntax::Syntax;
 use crate::ui::editor::{self, Settings};
@@ -15,6 +18,8 @@ pub struct App {
     palette: Palette,
     variant: Variant,
     open_palette: Option<palette::Open>,
+    /// The tab whose unsaved changes are being asked about.
+    closing: Option<usize>,
     settings: Settings,
     /// Scroll offset and size of the editor's viewport, as last reported.
     viewport: (f32, f32, f32),
@@ -38,7 +43,17 @@ pub enum Message {
     PaletteClose,
     SelectTab(usize),
     CloseTab(usize),
+    CloseActive,
+    CloseSave(usize),
+    CloseDiscard(usize),
+    CloseCancel,
+    NextTab,
     NewTab,
+    OpenDialog,
+    PickedOpen(Vec<PathBuf>),
+    Save,
+    SaveAs,
+    PickedSave(usize, Option<PathBuf>),
     WindowMinimize,
     WindowMaximize,
     WindowClose,
@@ -54,6 +69,7 @@ impl App {
             palette: Palette::of(Variant::Dark),
             variant: Variant::Dark,
             open_palette: None,
+            closing: None,
             settings: Settings {
                 gutter: false,
                 wrap: false,
@@ -116,7 +132,26 @@ impl App {
             Message::PaletteRun(i) => return self.run_palette(i),
             Message::PaletteClose => self.open_palette = None,
             Message::SelectTab(i) => self.active = i,
+            Message::CloseTab(i) if self.tabs[i].dirty => self.closing = Some(i),
             Message::CloseTab(i) => close_tab(&mut self.tabs, &mut self.active, i),
+            Message::CloseActive => return self.update(Message::CloseTab(self.active)),
+            Message::CloseDiscard(i) => {
+                self.closing = None;
+                close_tab(&mut self.tabs, &mut self.active, i);
+            }
+            Message::CloseSave(i) => return self.save(i),
+            Message::CloseCancel => self.closing = None,
+            Message::NextTab => self.active = (self.active + 1) % self.tabs.len(),
+            Message::OpenDialog => return Task::perform(files::pick_open(), Message::PickedOpen),
+            Message::PickedOpen(paths) => paths.into_iter().for_each(|p| self.open_path(p)),
+            Message::Save => return self.save(self.active),
+            Message::SaveAs => return self.save_as(self.active),
+            Message::PickedSave(i, Some(path)) if i < self.tabs.len() => {
+                self.tabs[i].syntax = Syntax::from_path(&path);
+                self.tabs[i].path = Some(path);
+                return self.save(i);
+            }
+            Message::PickedSave(..) => {}
             Message::NewTab => {
                 self.tabs.push(Buffer::empty());
                 self.active = self.tabs.len() - 1;
@@ -130,6 +165,66 @@ impl App {
             }
         }
         Task::none()
+    }
+
+    /// Opens `path` in a new tab, or in the starting empty tab if it was never touched.
+    pub fn open_path(&mut self, path: PathBuf) {
+        match std::fs::read(&path) {
+            Ok(bytes) => {
+                let buffer = Buffer::from_bytes(path, &bytes);
+                let fresh = self.tabs.len() == 1 && self.tabs[0].path.is_none() && !self.tabs[0].dirty;
+                if fresh && self.tabs[0].content.is_empty() {
+                    self.tabs[0] = buffer;
+                } else {
+                    self.tabs.push(buffer);
+                    self.active = self.tabs.len() - 1;
+                }
+                self.notice = None;
+            }
+            Err(e) => self.notice = Some(format!("No se pudo abrir {}: {e}", path.display())),
+        }
+    }
+
+    /// Writes tab `i`; a tab with no path asks for one first. A tab that was being closed closes
+    /// once it is saved, and stays open with the reason in the status bar if it is not.
+    fn save(&mut self, i: usize) -> Task<Message> {
+        let bytes = match self.tabs[i].to_bytes() {
+            Ok(bytes) => bytes,
+            Err(SaveError::ReadOnly) => {
+                self.notice = Some("Archivo binario en solo lectura: no se puede guardar".into());
+                return Task::none();
+            }
+            Err(SaveError::Unmappable(chars)) => {
+                let list: String = chars.iter().take(8).collect();
+                self.notice = Some(format!("{} no admite: {list}", self.tabs[i].encoding.name()));
+                return Task::none();
+            }
+        };
+        let Some(path) = self.tabs[i].path.clone() else {
+            return self.save_as(i);
+        };
+        match files::write_atomic(&path, &bytes) {
+            Ok(()) => {
+                self.tabs[i].dirty = false;
+                self.notice = None;
+                if self.closing == Some(i) {
+                    self.closing = None;
+                    close_tab(&mut self.tabs, &mut self.active, i);
+                }
+            }
+            Err(e) => self.notice = Some(format!("No se pudo guardar {}: {e}", path.display())),
+        }
+        Task::none()
+    }
+
+    fn save_as(&mut self, i: usize) -> Task<Message> {
+        if self.tabs[i].read_only {
+            self.notice = Some("Archivo binario en solo lectura: no se puede guardar".into());
+            return Task::none();
+        }
+        Task::perform(files::pick_save(self.tabs[i].title()), move |path| {
+            Message::PickedSave(i, path)
+        })
     }
 
     fn show_palette(&mut self, step: Step) -> Task<Message> {
@@ -146,6 +241,9 @@ impl App {
         match open.step {
             Step::Commands => match Command::ALL[i] {
                 Command::ToggleWrap => self.settings.wrap = !self.settings.wrap,
+                Command::Open => return self.update(Message::OpenDialog),
+                Command::SaveAs => return self.save_as(self.active),
+                Command::ReopenWithEncoding => return self.show_palette(Step::ReopenEncoding),
                 Command::ChangeTheme => return self.show_palette(Step::Theme),
                 Command::ChangeSyntax => return self.show_palette(Step::Syntax),
                 Command::SaveWithEncoding => return self.show_palette(Step::SaveEncoding),
@@ -155,6 +253,18 @@ impl App {
                 self.palette = Palette::of(self.variant);
             }
             Step::Syntax => buffer.syntax = Syntax::ALL[i],
+            Step::ReopenEncoding => {
+                let reread = buffer
+                    .path
+                    .clone()
+                    .filter(|_| !buffer.dirty)
+                    .map(|p| (std::fs::read(&p), p));
+                match reread {
+                    Some((Ok(bytes), path)) => *buffer = Buffer::from_bytes_as(path, &bytes, palette::ENCODINGS[i]),
+                    Some((Err(e), _)) => self.notice = Some(format!("No se pudo reabrir: {e}")),
+                    None => self.notice = Some("Guarda o descarta los cambios antes de reabrir".into()),
+                }
+            }
             Step::SaveEncoding => {
                 let enc = palette::ENCODINGS[i];
                 // A UTF-16 file without a BOM cannot be told from binary, so it gets one.
@@ -183,6 +293,15 @@ impl App {
             Event::KeyPressed { key, modifiers, .. } => match key.as_ref() {
                 Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("l") => Some(Message::ToggleGutter),
                 Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("p") => Some(Message::OpenPalette),
+                Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("o") => Some(Message::OpenDialog),
+                Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("n") => Some(Message::NewTab),
+                Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("w") => Some(Message::CloseActive),
+                Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("s") => Some(if modifiers.shift() {
+                    Message::SaveAs
+                } else {
+                    Message::Save
+                }),
+                Key::Named(Named::Tab) if modifiers.command() => Some(Message::NextTab),
                 Key::Named(Named::Escape) => Some(Message::PaletteClose),
                 Key::Named(Named::ArrowUp) => Some(Message::PaletteMove(-1)),
                 Key::Named(Named::ArrowDown) => Some(Message::PaletteMove(1)),
@@ -196,7 +315,7 @@ impl App {
         let p = self.palette;
         let editor = editor::view(&self.tabs[self.active], self.settings, self.viewport.1, &p);
         let page = column![
-            tabbar::view(&self.tabs, self.active, &p),
+            tabbar::view(&self.tabs, self.active, self.closing, &p),
             editor,
             statusbar::view(&self.tabs[self.active], self.notice.as_deref(), &p)
         ];
@@ -231,4 +350,90 @@ fn resize_handles<'a>() -> Element<'a, Message> {
         strip(East, e, fill)
     ];
     column![top, middle.height(fill), bottom].into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("michi-editor-app-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn opening_a_file_reuses_the_untouched_start_tab() {
+        let dir = scratch("open");
+        fs::write(dir.join("a.toml"), "x = 1\n").unwrap();
+        let (mut app, _) = App::new();
+        app.open_path(dir.join("a.toml"));
+        assert_eq!(app.tabs.len(), 1);
+        assert_eq!(app.tabs[0].title(), "a.toml");
+        app.open_path(dir.join("a.toml"));
+        assert_eq!(app.tabs.len(), 2);
+    }
+
+    #[test]
+    fn a_save_the_encoding_cannot_hold_writes_nothing_and_stays_dirty() {
+        let dir = scratch("unmappable");
+        fs::write(dir.join("a.txt"), "a€\n").unwrap();
+        let (mut app, _) = App::new();
+        app.open_path(dir.join("a.txt"));
+        app.tabs[0].encoding = encoding_rs::ISO_8859_2;
+        app.tabs[0].dirty = true;
+        let _ = app.save(0);
+        assert!(app.notice.as_deref().unwrap().contains('€'));
+        assert!(app.tabs[0].dirty);
+        assert_eq!(fs::read(dir.join("a.txt")).unwrap(), "a€\n".as_bytes());
+    }
+
+    #[test]
+    fn a_failed_write_keeps_the_buffer_dirty_and_says_why() {
+        let (mut app, _) = App::new();
+        app.tabs[0].path = Some(scratch("gone").join("missing").join("a.txt"));
+        app.tabs[0].dirty = true;
+        let _ = app.save(0);
+        assert!(app.tabs[0].dirty);
+        assert!(app.notice.as_deref().unwrap().starts_with("No se pudo guardar"));
+    }
+
+    #[test]
+    fn a_binary_file_cannot_be_saved() {
+        let dir = scratch("binary");
+        fs::write(dir.join("b.bin"), b"ab\0cd").unwrap();
+        let (mut app, _) = App::new();
+        app.open_path(dir.join("b.bin"));
+        let _ = app.save(0);
+        let _ = app.save_as(0);
+        assert_eq!(fs::read(dir.join("b.bin")).unwrap(), b"ab\0cd");
+        assert!(app.notice.as_deref().unwrap().contains("solo lectura"));
+    }
+
+    #[test]
+    fn closing_a_dirty_tab_asks_and_discarding_leaves_one_empty_tab() {
+        let (mut app, _) = App::new();
+        app.tabs[0].dirty = true;
+        let _ = app.update(Message::CloseTab(0));
+        assert_eq!(app.closing, Some(0));
+        assert!(app.tabs[0].dirty, "nothing closed yet");
+        let _ = app.update(Message::CloseDiscard(0));
+        assert_eq!((app.tabs.len(), app.closing), (1, None));
+        assert!(!app.tabs[0].dirty);
+    }
+
+    #[test]
+    fn saving_a_tab_that_was_being_closed_closes_it() {
+        let dir = scratch("closing");
+        fs::write(dir.join("a.txt"), "x\n").unwrap();
+        let (mut app, _) = App::new();
+        app.open_path(dir.join("a.txt"));
+        app.open_path(dir.join("a.txt"));
+        app.tabs[1].dirty = true;
+        let _ = app.update(Message::CloseTab(1));
+        let _ = app.update(Message::CloseSave(1));
+        assert_eq!((app.tabs.len(), app.closing), (1, None));
+    }
 }

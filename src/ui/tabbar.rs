@@ -7,7 +7,7 @@ use crate::ui::theme::Palette;
 
 pub const HEIGHT: f32 = 32.0;
 
-pub fn view<'a>(tabs: &'a [Buffer], active: usize, p: &Palette) -> Element<'a, Message> {
+pub fn view<'a>(tabs: &'a [Buffer], active: usize, closing: Option<usize>, p: &Palette) -> Element<'a, Message> {
     let p = *p;
     let mut bar = row![].align_y(Alignment::Center).height(HEIGHT);
     for (i, buffer) in tabs.iter().enumerate() {
@@ -74,6 +74,15 @@ pub fn view<'a>(tabs: &'a [Buffer], active: usize, p: &Palette) -> Element<'a, M
         ..container::Style::default()
     })
     .into()
+}
+
+fn ask<'a>(label: &'a str, message: Message, p: &Palette) -> Element<'a, Message> {
+    let p = *p;
+    button(text(label).size(12).color(p.accent))
+        .padding([0, 4])
+        .on_press(message)
+        .style(move |_, status| flat(&p, status))
+        .into()
 }
 
 fn control<'a>(glyph: &'a str, message: Message, p: &Palette) -> Element<'a, Message> {

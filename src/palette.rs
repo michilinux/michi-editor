@@ -6,9 +6,12 @@ use encoding_rs::{
 /// What a palette entry stands for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
+    Open,
+    SaveAs,
     ChangeTheme,
     ToggleWrap,
     ChangeSyntax,
+    ReopenWithEncoding,
     SaveWithEncoding,
 }
 
@@ -22,9 +25,12 @@ impl Command {
 
     pub fn label(&self) -> &'static str {
         match self {
+            Command::Open => "Abrir archivo…",
+            Command::SaveAs => "Guardar como…",
             Command::ChangeTheme => "Cambiar tema",
             Command::ToggleWrap => "Activar o desactivar el ajuste de línea",
             Command::ChangeSyntax => "Cambiar sintaxis",
+            Command::ReopenWithEncoding => "Reabrir con otra codificación…",
             Command::SaveWithEncoding => "Guardar con otra codificación…",
         }
     }
@@ -37,6 +43,7 @@ pub enum Step {
     Theme,
     Syntax,
     SaveEncoding,
+    ReopenEncoding,
 }
 
 pub const ENCODINGS: [&Encoding; 14] = [
@@ -83,7 +90,7 @@ impl Open {
                 .iter()
                 .map(|s| s.name().to_string())
                 .collect(),
-            Step::SaveEncoding => ENCODINGS.iter().map(|e| e.name().to_string()).collect(),
+            Step::SaveEncoding | Step::ReopenEncoding => ENCODINGS.iter().map(|e| e.name().to_string()).collect(),
         }
     }
 
