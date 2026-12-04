@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Text Editor
+GenericName=Text Editor
+Comment=Plain-text editor for configuration files and Markdown
+Exec=michi-editor %F
+Icon=io.github.michilinux.MichiEditor
+Terminal=false
+StartupNotify=true
+StartupWMClass=io.github.michilinux.MichiEditor
+Categories=Utility;TextEditor;
+Keywords=text;editor;markdown;toml;json;yaml;ini;config;
+MimeType=text/plain;text/markdown;application/json;application/toml;application/yaml;
