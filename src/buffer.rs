@@ -39,7 +39,15 @@ impl Buffer {
     }
 
     pub fn from_bytes(path: PathBuf, bytes: &[u8]) -> Buffer {
-        let d = encoding::decode(bytes);
+        Buffer::from_decoded(path, encoding::decode(bytes))
+    }
+
+    /// The same file read again as `enc`, for when the detected encoding was wrong.
+    pub fn from_bytes_as(path: PathBuf, bytes: &[u8], enc: &'static Encoding) -> Buffer {
+        Buffer::from_decoded(path, encoding::decode_as(bytes, enc))
+    }
+
+    fn from_decoded(path: PathBuf, d: encoding::Decoded) -> Buffer {
         let syntax = Syntax::from_path(&path);
         Buffer {
             path: Some(path),
@@ -103,6 +111,14 @@ mod tests {
         let bytes = b"caf\xe9 au lait, cr\xe8me br\xfbl\xe9e et \xe0 la carte\r\n";
         let b = Buffer::from_bytes("x.txt".into(), bytes);
         assert_eq!(b.to_bytes().unwrap(), bytes);
+    }
+
+    #[test]
+    fn reading_again_as_another_encoding_changes_the_text() {
+        let bytes = "café\n".as_bytes();
+        let as_latin1 = Buffer::from_bytes_as("x.txt".into(), bytes, encoding_rs::WINDOWS_1252);
+        assert!(as_latin1.content.text().contains("cafÃ©"));
+        assert_eq!(as_latin1.encoding, encoding_rs::WINDOWS_1252);
     }
 
     #[test]
