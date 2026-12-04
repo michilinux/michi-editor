@@ -70,6 +70,8 @@ pub fn view<'a>(open: &'a Open, p: &Palette) -> Element<'a, Message> {
         list
     ])
     .width(WIDTH)
+    // The border is 1px, so the rows inside must not be allowed to paint over it.
+    .padding(1)
     .style(move |_| container::Style {
         background: Some(p.surface.into()),
         border: iced::Border {
