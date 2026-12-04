@@ -1,0 +1,120 @@
+use std::io;
+use std::path::PathBuf;
+
+use crate::ui::theme::Variant;
+
+/// The few settings kept between runs, in `~/.config/michi-editor/config.toml` as plain
+/// `key = "value"` lines.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Config {
+    pub theme: Variant,
+    /// A font family name; `None` is the system's monospace font.
+    pub font: Option<String>,
+}
+
+impl Default for Config {
+    fn default() -> Config {
+        Config {
+            theme: Variant::Dark,
+            font: None,
+        }
+    }
+}
+
+pub fn path() -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+    Some(base.join("michi-editor").join("config.toml"))
+}
+
+/// Unknown or invalid lines are ignored, so a hand-edited file can never stop the editor opening.
+pub fn parse(text: &str) -> Config {
+    let mut config = Config::default();
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let value = value.trim().trim_matches('"');
+        match key.trim() {
+            "theme" if value == "light" => config.theme = Variant::Light,
+            "theme" if value == "dark" => config.theme = Variant::Dark,
+            "font" => config.font = Some(value.to_string()).filter(|f| !f.is_empty()),
+            _ => {}
+        }
+    }
+    config
+}
+
+pub fn render(config: &Config) -> String {
+    let theme = if config.theme == Variant::Light {
+        "light"
+    } else {
+        "dark"
+    };
+    let mut text = format!("theme = \"{theme}\"\n");
+    if let Some(font) = &config.font {
+        text.push_str(&format!("font = \"{font}\"\n"));
+    }
+    text
+}
+
+pub fn load() -> Config {
+    path()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .map_or_else(Config::default, |t| parse(&t))
+}
+
+pub fn save(config: &Config) -> io::Result<()> {
+    let path = path().ok_or_else(|| io::Error::other("no config directory"))?;
+    std::fs::create_dir_all(path.parent().expect("the path has a parent"))?;
+    crate::files::write_atomic(&path, render(config).as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn garbage_gives_defaults() {
+        assert_eq!(parse("\u{0}\u{1}not a config\n= = =\ntheme\n[x]"), Config::default());
+    }
+
+    #[test]
+    fn empty_text_gives_defaults() {
+        assert_eq!(parse(""), Config::default());
+    }
+
+    #[test]
+    fn roundtrip_theme_and_font() {
+        let config = Config {
+            theme: Variant::Light,
+            font: Some("JetBrains Mono".into()),
+        };
+        assert_eq!(parse(&render(&config)), config);
+    }
+
+    #[test]
+    fn unknown_keys_comments_and_bad_values_are_ignored() {
+        let text = "# my settings\nsize = 14\ntheme = \"purple\"\nfont = \"Fira Code\"\n";
+        assert_eq!(
+            parse(text),
+            Config {
+                theme: Variant::Dark,
+                font: Some("Fira Code".into())
+            }
+        );
+    }
+
+    #[test]
+    fn quotes_are_optional_and_spaces_around_equals_do_not_matter() {
+        assert_eq!(parse("theme=light").theme, Variant::Light);
+        assert_eq!(parse("  theme   =   \"light\"  ").theme, Variant::Light);
+    }
+
+    #[test]
+    fn an_empty_font_means_the_default() {
+        assert_eq!(parse("font = \"\"").font, None);
+    }
+}

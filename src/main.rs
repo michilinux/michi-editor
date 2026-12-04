@@ -1,5 +1,6 @@
 mod app;
 mod buffer;
+mod config;
 mod encoding;
 mod files;
 mod find;
