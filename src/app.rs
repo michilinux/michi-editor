@@ -5,6 +5,7 @@ use iced::{Element, Length, Task, window};
 use std::path::PathBuf;
 
 use crate::buffer::{Buffer, EditKind, SaveError, close_tab};
+use crate::config::{self, Config};
 use crate::files;
 use crate::find;
 use crate::palette::{self, Command, Step};
@@ -23,6 +24,9 @@ pub struct App {
     /// The tab whose unsaved changes are being asked about.
     closing: Option<usize>,
     find: Option<findbar::State>,
+    config: Config,
+    /// Where the config is saved; `None` keeps it in memory, as the tests do.
+    config_path: Option<PathBuf>,
     settings: Settings,
     /// Scroll offset and size of the editor's viewport, as last reported.
     viewport: (f32, f32, f32),
@@ -76,17 +80,28 @@ pub enum Message {
 
 impl App {
     pub fn new() -> (App, Task<Message>) {
+        App::with_config(config::load(), config::path())
+    }
+
+    pub fn with_config(config: Config, config_path: Option<PathBuf>) -> (App, Task<Message>) {
+        // Leaked once at startup: iced wants a 'static family name.
+        let font = config.font.as_deref().map_or(iced::Font::MONOSPACE, |name| {
+            iced::Font::with_name(Box::leak(name.to_string().into_boxed_str()))
+        });
         let app = App {
             tabs: vec![Buffer::empty()],
             active: 0,
-            palette: Palette::of(Variant::Dark),
-            variant: Variant::Dark,
+            palette: Palette::of(config.theme),
+            variant: config.theme,
             open_palette: None,
             closing: None,
             find: None,
+            config,
+            config_path,
             settings: Settings {
                 gutter: false,
                 wrap: false,
+                font,
             },
             viewport: (0.0, 0.0, 0.0),
             notice: None,
@@ -381,6 +396,12 @@ impl App {
             Step::Theme => {
                 self.variant = if i == 0 { Variant::Dark } else { Variant::Light };
                 self.palette = Palette::of(self.variant);
+                self.config.theme = self.variant;
+                if let Some(path) = &self.config_path {
+                    if let Err(e) = config::save(path, &self.config) {
+                        self.notice = Some(format!("No se pudo guardar la configuración: {e}"));
+                    }
+                }
             }
             Step::Syntax => buffer.syntax = Syntax::ALL[i],
             Step::ReopenEncoding => {
@@ -511,7 +532,7 @@ mod tests {
     fn opening_a_file_reuses_the_untouched_start_tab() {
         let dir = scratch("open");
         fs::write(dir.join("a.toml"), "x = 1\n").unwrap();
-        let (mut app, _) = App::new();
+        let (mut app, _) = App::with_config(Config::default(), None);
         app.open_path(dir.join("a.toml"));
         assert_eq!(app.tabs.len(), 1);
         assert_eq!(app.tabs[0].title(), "a.toml");
@@ -523,7 +544,7 @@ mod tests {
     fn a_save_the_encoding_cannot_hold_writes_nothing_and_stays_dirty() {
         let dir = scratch("unmappable");
         fs::write(dir.join("a.txt"), "a€\n").unwrap();
-        let (mut app, _) = App::new();
+        let (mut app, _) = App::with_config(Config::default(), None);
         app.open_path(dir.join("a.txt"));
         app.tabs[0].encoding = encoding_rs::ISO_8859_2;
         app.tabs[0].dirty = true;
@@ -535,7 +556,7 @@ mod tests {
 
     #[test]
     fn a_failed_write_keeps_the_buffer_dirty_and_says_why() {
-        let (mut app, _) = App::new();
+        let (mut app, _) = App::with_config(Config::default(), None);
         app.tabs[0].path = Some(scratch("gone").join("missing").join("a.txt"));
         app.tabs[0].dirty = true;
         let _ = app.save(0);
@@ -547,7 +568,7 @@ mod tests {
     fn a_binary_file_cannot_be_saved() {
         let dir = scratch("binary");
         fs::write(dir.join("b.bin"), b"ab\0cd").unwrap();
-        let (mut app, _) = App::new();
+        let (mut app, _) = App::with_config(Config::default(), None);
         app.open_path(dir.join("b.bin"));
         let _ = app.save(0);
         let _ = app.save_as(0);
@@ -557,7 +578,7 @@ mod tests {
 
     #[test]
     fn closing_a_dirty_tab_asks_and_discarding_leaves_one_empty_tab() {
-        let (mut app, _) = App::new();
+        let (mut app, _) = App::with_config(Config::default(), None);
         app.tabs[0].dirty = true;
         let _ = app.update(Message::CloseTab(0));
         assert_eq!(app.closing, Some(0));
@@ -571,7 +592,7 @@ mod tests {
     fn saving_a_tab_that_was_being_closed_closes_it() {
         let dir = scratch("closing");
         fs::write(dir.join("a.txt"), "x\n").unwrap();
-        let (mut app, _) = App::new();
+        let (mut app, _) = App::with_config(Config::default(), None);
         app.open_path(dir.join("a.txt"));
         app.open_path(dir.join("a.txt"));
         app.tabs[1].dirty = true;
@@ -583,7 +604,7 @@ mod tests {
     fn app_with(dir: &str, name: &str, content: &[u8]) -> App {
         let dir = scratch(dir);
         fs::write(dir.join(name), content).unwrap();
-        let (mut app, _) = App::new();
+        let (mut app, _) = App::with_config(Config::default(), None);
         app.open_path(dir.join(name));
         app
     }
@@ -648,7 +669,7 @@ mod tests {
 
     #[test]
     fn typing_a_run_is_one_undo_step_and_redo_brings_it_back() {
-        let (mut app, _) = App::new();
+        let (mut app, _) = App::with_config(Config::default(), None);
         type_text(&mut app, "abc");
         let _ = app.update(Message::Undo);
         assert_eq!(app.tabs[0].content.text(), "");
@@ -658,7 +679,7 @@ mod tests {
 
     #[test]
     fn moving_the_cursor_splits_typing_into_two_undo_steps() {
-        let (mut app, _) = App::new();
+        let (mut app, _) = App::with_config(Config::default(), None);
         type_text(&mut app, "a");
         let _ = app.update(Message::Edit(text_editor::Action::Move(text_editor::Motion::Home)));
         type_text(&mut app, "b");
@@ -684,5 +705,29 @@ mod tests {
         let _ = app.update(Message::Undo);
         assert_eq!(app.tabs[0].content.text(), "a\0b");
         assert!(!app.tabs[0].dirty);
+    }
+
+    #[test]
+    fn choosing_a_theme_applies_it_and_saves_it() {
+        let file = scratch("theme").join("cfg").join("config.toml");
+        let (mut app, _) = App::with_config(Config::default(), Some(file.clone()));
+        app.open_palette = Some(palette::Open::new(Step::Theme));
+        let _ = app.run_palette(1);
+        assert_eq!(app.variant, Variant::Light);
+        assert_eq!(config::parse(&fs::read_to_string(&file).unwrap()).theme, Variant::Light);
+    }
+
+    #[test]
+    fn a_config_that_cannot_be_written_is_reported_not_fatal() {
+        let (mut app, _) = App::with_config(Config::default(), Some(PathBuf::from("/proc/michi/config.toml")));
+        app.open_palette = Some(palette::Open::new(Step::Theme));
+        let _ = app.run_palette(1);
+        assert_eq!(app.variant, Variant::Light);
+        assert!(
+            app.notice
+                .as_deref()
+                .unwrap()
+                .starts_with("No se pudo guardar la configuración")
+        );
     }
 }

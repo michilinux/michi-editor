@@ -24,6 +24,7 @@ pub fn scroll_id() -> Id {
 pub struct Settings {
     pub gutter: bool,
     pub wrap: bool,
+    pub font: Font,
 }
 
 /// Where to scroll so the cursor's line is visible, or `None` if it already is.
@@ -57,7 +58,7 @@ pub fn view<'a>(buffer: &'a Buffer, s: Settings, viewport_width: f32, p: &Palett
                 font: None,
             },
         )
-        .font(Font::MONOSPACE)
+        .font(s.font)
         .size(FONT_SIZE)
         .line_height(LineHeight::Absolute(Pixels(LINE_HEIGHT)))
         .on_action(Message::Edit)
@@ -85,7 +86,7 @@ pub fn view<'a>(buffer: &'a Buffer, s: Settings, viewport_width: f32, p: &Palett
         let numbers = (1..=lines).map(|n| n.to_string()).collect::<Vec<_>>().join("\n");
         body = body.push(
             text(numbers)
-                .font(Font::MONOSPACE)
+                .font(s.font)
                 .size(FONT_SIZE)
                 .line_height(LineHeight::Absolute(Pixels(LINE_HEIGHT)))
                 .color(p.dim)

@@ -1,5 +1,5 @@
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::ui::theme::Variant;
 
@@ -66,10 +66,11 @@ pub fn load() -> Config {
         .map_or_else(Config::default, |t| parse(&t))
 }
 
-pub fn save(config: &Config) -> io::Result<()> {
-    let path = path().ok_or_else(|| io::Error::other("no config directory"))?;
-    std::fs::create_dir_all(path.parent().expect("the path has a parent"))?;
-    crate::files::write_atomic(&path, render(config).as_bytes())
+pub fn save(path: &Path, config: &Config) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    crate::files::write_atomic(path, render(config).as_bytes())
 }
 
 #[cfg(test)]
@@ -111,6 +112,19 @@ mod tests {
     fn quotes_are_optional_and_spaces_around_equals_do_not_matter() {
         assert_eq!(parse("theme=light").theme, Variant::Light);
         assert_eq!(parse("  theme   =   \"light\"  ").theme, Variant::Light);
+    }
+
+    #[test]
+    fn saving_creates_the_directory_and_loads_back() {
+        let dir = std::env::temp_dir().join(format!("michi-editor-config-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("nested").join("config.toml");
+        let config = Config {
+            theme: Variant::Light,
+            font: None,
+        };
+        save(&file, &config).unwrap();
+        assert_eq!(parse(&std::fs::read_to_string(&file).unwrap()), config);
     }
 
     #[test]
