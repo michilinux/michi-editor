@@ -1,4 +1,5 @@
-use std::io;
+use std::io::{self, Write};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 /// Writes `bytes` to `path` without ever leaving it half-written: the data goes to a temporary file
@@ -14,9 +15,28 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => (path.to_path_buf(), None),
         Err(e) => return Err(e),
     };
+    // The kernel decides whether the file may be written; a read-only file is never replaced.
+    if permissions.is_some() {
+        std::fs::OpenOptions::new().write(true).open(&target)?;
+    }
     let name = target.file_name().ok_or_else(|| io::Error::other("no file name"))?;
     let temp = target.with_file_name(format!(".{}.michi-tmp", name.to_string_lossy()));
-    let result = std::fs::write(&temp, bytes)
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    if let Some(p) = &permissions {
+        // Created with the final permissions, so a private file is never readable by others.
+        options.mode(p.mode() & 0o777);
+    }
+    let created = options.open(&temp);
+    if let Err(e) = &created
+        && e.kind() == io::ErrorKind::PermissionDenied
+        && permissions.is_some()
+    {
+        // The folder is read-only but the file is not: write it in place.
+        return std::fs::write(&target, bytes);
+    }
+    let result = created
+        .and_then(|mut file| file.write_all(bytes))
         .and_then(|()| permissions.map_or(Ok(()), |p| std::fs::set_permissions(&temp, p)))
         .and_then(|()| std::fs::rename(&temp, &target));
     if result.is_err() {
@@ -47,7 +67,7 @@ pub async fn pick_save(name: String) -> Option<PathBuf> {
 mod tests {
     use super::*;
     use std::fs;
-    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::os::unix::fs::symlink;
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("michi-editor-test-{}-{name}", std::process::id()));
@@ -90,5 +110,27 @@ mod tests {
         let dir = scratch("missing");
         assert!(write_atomic(&dir.join("nope").join("a"), b"x").is_err());
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_read_only_file_is_not_overwritten() {
+        let dir = scratch("readonly-file");
+        let file = dir.join("a");
+        fs::write(&file, b"old").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o444)).unwrap();
+        assert!(write_atomic(&file, b"new").is_err());
+        assert_eq!(fs::read(&file).unwrap(), b"old");
+    }
+
+    #[test]
+    fn a_writable_file_in_a_read_only_folder_is_written_in_place() {
+        let dir = scratch("readonly-dir");
+        let file = dir.join("a");
+        fs::write(&file, b"old").unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+        let result = write_atomic(&file, b"new");
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        result.unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"new");
     }
 }
