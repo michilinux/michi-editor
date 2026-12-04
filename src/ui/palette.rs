@@ -46,7 +46,8 @@ pub fn view<'a>(open: &'a Open, p: &Palette) -> Element<'a, Message> {
         .size(14)
         .padding([8, 12])
         .style(move |_, _| text_input::Style {
-            background: p.bg.into(),
+            // Transparent, so the panel's own border stays visible around the field.
+            background: iced::Color::TRANSPARENT.into(),
             border: iced::Border { width: 0.0, ..p.edge() },
             icon: p.dim,
             placeholder: p.dim,
@@ -74,7 +75,12 @@ pub fn view<'a>(open: &'a Open, p: &Palette) -> Element<'a, Message> {
         ..container::Style::default()
     });
 
-    let backdrop = mouse_area(Space::new().width(Length::Fill).height(Length::Fill)).on_press(Message::PaletteClose);
+    // A scrim over the editor, so the modal stands apart from the text behind it.
+    let scrim = container(Space::new().width(Length::Fill).height(Length::Fill)).style(|_| container::Style {
+        background: Some(iced::Color::from_rgba8(0, 0, 0, 0.45).into()),
+        ..container::Style::default()
+    });
+    let backdrop = mouse_area(scrim).on_press(Message::PaletteClose);
     stack![
         opaque(backdrop),
         container(opaque(panel)).center_x(Length::Fill).padding(iced::Padding {
