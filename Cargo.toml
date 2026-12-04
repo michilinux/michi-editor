@@ -1,0 +1,12 @@
+[package]
+name = "michi-editor"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+iced = { version = "0.14", default-features = false, features = ["tiny-skia", "wayland", "x11", "thread-pool", "advanced"] }
+
+[profile.release]
+lto = true
+strip = true
