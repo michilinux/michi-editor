@@ -66,8 +66,11 @@ pub fn view<'a>(open: &'a Open, p: &Palette) -> Element<'a, Message> {
     ])
     .width(WIDTH)
     .style(move |_| container::Style {
-        background: Some(p.bg.into()),
-        border: p.edge(),
+        background: Some(p.surface.into()),
+        border: iced::Border {
+            color: p.accent,
+            ..p.edge()
+        },
         ..container::Style::default()
     });
 

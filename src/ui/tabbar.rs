@@ -1,4 +1,4 @@
-use iced::widget::{Space, button, container, mouse_area, row, text};
+use iced::widget::{Space, button, column, container, mouse_area, row, stack, text};
 use iced::{Alignment, Element, Length, border};
 
 use crate::app::Message;
@@ -6,10 +6,12 @@ use crate::buffer::Buffer;
 use crate::ui::theme::Palette;
 
 pub const HEIGHT: f32 = 32.0;
+/// The tab strip without the 1px line under it.
+const BODY: f32 = HEIGHT - 1.0;
 
 pub fn view<'a>(tabs: &'a [Buffer], active: usize, closing: Option<usize>, p: &Palette) -> Element<'a, Message> {
     let p = *p;
-    let mut bar = row![].align_y(Alignment::Center).height(HEIGHT);
+    let mut bar = row![].align_y(Alignment::Center).height(BODY);
     for (i, buffer) in tabs.iter().enumerate() {
         let is_active = i == active;
         let marker = if buffer.dirty { "•" } else { "×" };
@@ -37,54 +39,79 @@ pub fn view<'a>(tabs: &'a [Buffer], active: usize, closing: Option<usize>, p: &P
         .align_y(Alignment::Center);
         let tab = container(label)
             .padding([0, 12])
-            .center_y(HEIGHT)
+            .center_y(BODY)
             .style(move |_| container::Style {
-                // The 2px active border is drawn by the strip below the label.
-                background: is_active.then_some(p.bg.into()),
-                border: p.edge(),
+                background: Some(if is_active { p.bg } else { p.surface }.into()),
                 ..container::Style::default()
             });
-        let tab = iced::widget::column![
-            mouse_area(tab)
-                .on_press(Message::SelectTab(i))
-                .on_middle_press(Message::CloseTab(i)),
+        // The 2px active border is a layer over the tab's bottom edge. It is a layer, not a child,
+        // because a child that fills the width would make every tab claim the spare space.
+        let underline = column![
+            Space::new().height(Length::Fill),
             container(Space::new().height(2.0))
                 .width(Length::Fill)
                 .style(move |_| container::Style {
-                    background: Some(if is_active { p.accent } else { p.bg }.into()),
+                    background: is_active.then(|| p.accent.into()),
                     ..container::Style::default()
                 }),
         ];
-        bar = bar.push(tab.height(HEIGHT));
+        let tab = stack![
+            mouse_area(tab)
+                .on_press(Message::SelectTab(i))
+                .on_middle_press(Message::CloseTab(i)),
+            underline,
+        ];
+        bar = bar.push(tab).push(rule(&p));
     }
-    let new = button(text("+").size(15).color(p.dim))
+    let new = button(container(text("+").size(15).color(p.dim)).center_y(Length::Fill))
         .padding([0, 12])
-        .height(HEIGHT)
+        .height(Length::Fill)
         .on_press(Message::NewTab)
         .style(move |_, status| flat(&p, status));
     let controls = row![
+        rule(&p),
         control("–", Message::WindowMinimize, &p),
         control("□", Message::WindowMaximize, &p),
         control("×", Message::WindowClose, &p),
     ];
-    container(
+    let strip = container(
         row![
             bar,
             new,
-            mouse_area(Space::new().width(Length::Fill).height(HEIGHT)).on_press(Message::WindowDrag),
+            mouse_area(Space::new().width(Length::Fill).height(Length::Fill)).on_press(Message::WindowDrag),
             controls,
         ]
         .align_y(Alignment::Center),
     )
+    .height(BODY)
     .style(move |_| container::Style {
-        background: Some(p.bg.into()),
-        border: iced::Border {
-            radius: border::Radius::from(0.0),
-            ..p.edge()
-        },
+        background: Some(p.surface.into()),
         ..container::Style::default()
-    })
-    .into()
+    });
+    column![strip, hline(&p)].into()
+}
+
+/// A 1px vertical separator.
+fn rule<'a>(p: &Palette) -> Element<'a, Message> {
+    let c = p.border;
+    container(Space::new().width(1.0).height(Length::Fill))
+        .style(move |_| container::Style {
+            background: Some(c.into()),
+            ..container::Style::default()
+        })
+        .into()
+}
+
+/// A 1px horizontal separator.
+fn hline<'a>(p: &Palette) -> Element<'a, Message> {
+    let c = p.border;
+    container(Space::new().height(1.0))
+        .width(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(c.into()),
+            ..container::Style::default()
+        })
+        .into()
 }
 
 fn ask<'a>(label: &'a str, message: Message, p: &Palette) -> Element<'a, Message> {
@@ -98,7 +125,7 @@ fn ask<'a>(label: &'a str, message: Message, p: &Palette) -> Element<'a, Message
 
 fn control<'a>(glyph: &'a str, message: Message, p: &Palette) -> Element<'a, Message> {
     let p = *p;
-    button(container(text(glyph).size(14).color(p.fg)).center(HEIGHT))
+    button(container(text(glyph).size(14).color(p.fg)).center(BODY))
         .padding(0)
         .on_press(message)
         .style(move |_, status| flat(&p, status))

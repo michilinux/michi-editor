@@ -54,7 +54,7 @@ pub fn view<'a>(state: &'a State, count: usize, p: &Palette) -> Element<'a, Mess
     container(bar.padding([4, 12]))
         .width(Length::Fill)
         .style(move |_| container::Style {
-            background: Some(p.bg.into()),
+            background: Some(p.surface.into()),
             border: p.edge(),
             ..container::Style::default()
         })

@@ -95,7 +95,12 @@ pub fn gutter_width(lines: usize) -> f32 {
 /// The editor sized to the space it is given, which only `responsive` knows.
 pub fn view<'a>(buffer: &'a Buffer, s: Settings, p: &Palette) -> Element<'a, Message> {
     let p = *p;
-    iced::widget::responsive(move |size| build(buffer, s, p, size)).into()
+    iced::widget::container(iced::widget::responsive(move |size| build(buffer, s, p, size)))
+        .style(move |_| iced::widget::container::Style {
+            background: Some(p.bg.into()),
+            ..Default::default()
+        })
+        .into()
 }
 
 fn build<'a>(buffer: &'a Buffer, s: Settings, p: Palette, size: Size) -> Element<'a, Message> {
@@ -160,28 +165,36 @@ fn build<'a>(buffer: &'a Buffer, s: Settings, p: Palette, size: Size) -> Element
             .padding(0),
     );
 
-    scrollable(iced::widget::container(body).padding(PAD))
-        .id(scroll_id())
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .direction(scrollable::Direction::Both {
-            vertical: scrollable::Scrollbar::new()
-                .width(SCROLLBAR)
-                .scroller_width(SCROLLBAR)
-                .margin(0),
-            horizontal: scrollable::Scrollbar::new()
-                .width(SCROLLBAR)
-                .scroller_width(SCROLLBAR)
-                .margin(0),
-        })
-        .on_scroll(|v| Message::Scrolled {
-            x: v.absolute_offset().x,
-            y: v.absolute_offset().y,
-            width: v.bounds().width,
-            height: v.bounds().height,
-        })
-        .style(move |_, status| thin(&p, status))
-        .into()
+    scrollable(
+        iced::widget::container(body)
+            .padding(PAD)
+            .width(Length::Fill)
+            .style(move |_| iced::widget::container::Style {
+                background: Some(p.bg.into()),
+                ..Default::default()
+            }),
+    )
+    .id(scroll_id())
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .direction(scrollable::Direction::Both {
+        vertical: scrollable::Scrollbar::new()
+            .width(SCROLLBAR)
+            .scroller_width(SCROLLBAR)
+            .margin(0),
+        horizontal: scrollable::Scrollbar::new()
+            .width(SCROLLBAR)
+            .scroller_width(SCROLLBAR)
+            .margin(0),
+    })
+    .on_scroll(|v| Message::Scrolled {
+        x: v.absolute_offset().x,
+        y: v.absolute_offset().y,
+        width: v.bounds().width,
+        height: v.bounds().height,
+    })
+    .style(move |_, status| thin(&p, status))
+    .into()
 }
 
 /// The rail is invisible until the pointer is over the editor.

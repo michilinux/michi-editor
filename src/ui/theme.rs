@@ -12,6 +12,8 @@ pub enum Variant {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Palette {
     pub bg: Color,
+    /// Bars and panels, one step above the editor background.
+    pub surface: Color,
     pub fg: Color,
     pub dim: Color,
     pub border: Color,
@@ -30,10 +32,9 @@ impl Palette {
         match variant {
             Variant::Dark => Palette {
                 bg: Color::from_rgb8(0x16, 0x16, 0x16),
+                surface: Color::from_rgb8(0x28, 0x28, 0x28),
                 fg: Color::from_rgb8(0xF2, 0xF4, 0xF8),
-                // The secondary text (#DFDFE0) at 60% over the background, so the gutter and
-                // punctuation sit visibly below the primary text.
-                dim: Color::from_rgb8(0x8F, 0x8F, 0x90),
+                dim: Color::from_rgb8(0xDF, 0xDF, 0xE0),
                 border: Color::from_rgb8(0x48, 0x48, 0x48),
                 accent: Color::from_rgb8(0xFF, 0x9F, 0x43),
                 selection: Color::from_rgb8(0x52, 0x52, 0x53),
@@ -44,11 +45,11 @@ impl Palette {
             },
             Variant::Light => Palette {
                 bg: Color::from_rgb8(0xF4, 0xF4, 0xF2),
+                surface: Color::from_rgb8(0xFF, 0xFF, 0xFF),
                 fg: Color::from_rgb8(0x24, 0x24, 0x24),
                 dim: Color::from_rgb8(0x62, 0x62, 0x62),
                 border: Color::from_rgb8(0xC9, 0xC9, 0xC5),
-                // The palette allows a darker orange for small text on light backgrounds.
-                accent: Color::from_rgb8(0xA8, 0x54, 0x00),
+                accent: Color::from_rgb8(0xFF, 0x9F, 0x43),
                 selection: Color::from_rgb8(0xD8, 0xD8, 0xD4),
                 hover: Color::from_rgb8(0xE5, 0xE5, 0xE2),
                 string: Color::from_rgb8(0x16, 0x86, 0x4A),
