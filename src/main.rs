@@ -1,6 +1,7 @@
 mod app;
 mod buffer;
 mod encoding;
+mod palette;
 mod syntax;
 mod ui;
 
