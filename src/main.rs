@@ -2,6 +2,7 @@ mod app;
 mod buffer;
 mod encoding;
 mod files;
+mod find;
 mod palette;
 mod syntax;
 mod ui;
