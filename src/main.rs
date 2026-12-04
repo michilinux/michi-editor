@@ -8,6 +8,7 @@ use iced::window;
 fn main() -> iced::Result {
     iced::application(app::App::new, app::App::update, app::App::view)
         .title("michi-editor")
+        .subscription(app::App::subscription)
         .window(window::Settings {
             size: iced::Size::new(960.0, 640.0),
             min_size: Some(iced::Size::new(640.0, 400.0)),

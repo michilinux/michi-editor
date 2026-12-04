@@ -1,7 +1,9 @@
-use iced::widget::{column, container, mouse_area, stack, text_editor};
+use iced::widget::text_editor;
+use iced::widget::{column, container, mouse_area, scrollable, stack};
 use iced::{Element, Length, Task, window};
 
 use crate::buffer::{Buffer, close_tab};
+use crate::ui::editor::{self, Settings};
 use crate::ui::tabbar;
 use crate::ui::theme::{Palette, Variant};
 
@@ -9,11 +11,17 @@ pub struct App {
     tabs: Vec<Buffer>,
     active: usize,
     palette: Palette,
+    settings: Settings,
+    /// Scroll offset and size of the editor's viewport, as last reported.
+    viewport: (f32, f32, f32),
 }
 
 #[derive(Debug, Clone)]
 pub enum Message {
     Edit(text_editor::Action),
+    Scrolled { y: f32, width: f32, height: f32 },
+    ToggleGutter,
+    ToggleWrap,
     SelectTab(usize),
     CloseTab(usize),
     NewTab,
@@ -30,6 +38,11 @@ impl App {
             tabs: vec![Buffer::empty()],
             active: 0,
             palette: Palette::of(Variant::Dark),
+            settings: Settings {
+                gutter: false,
+                wrap: false,
+            },
+            viewport: (0.0, 0.0, 0.0),
         };
         (app, Task::none())
     }
@@ -37,12 +50,28 @@ impl App {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Edit(action) => {
+                // The scrollable owns scrolling unless the editor wraps and scrolls itself.
+                if let text_editor::Action::Scroll { lines } = action
+                    && !self.settings.wrap
+                {
+                    let dy = lines as f32 * editor::LINE_HEIGHT;
+                    return iced::widget::operation::scroll_by(
+                        editor::scroll_id(),
+                        scrollable::AbsoluteOffset { x: 0.0, y: dy },
+                    );
+                }
                 let buffer = &mut self.tabs[self.active];
                 if !(action.is_edit() && buffer.read_only) {
                     buffer.dirty |= action.is_edit();
                     buffer.content.perform(action);
                 }
+                if !self.settings.wrap {
+                    return self.follow_cursor();
+                }
             }
+            Message::Scrolled { y, width, height } => self.viewport = (y, width, height),
+            Message::ToggleGutter => self.settings.gutter = !self.settings.gutter,
+            Message::ToggleWrap => self.settings.wrap = !self.settings.wrap,
             Message::SelectTab(i) => self.active = i,
             Message::CloseTab(i) => close_tab(&mut self.tabs, &mut self.active, i),
             Message::NewTab => {
@@ -60,19 +89,31 @@ impl App {
         Task::none()
     }
 
+    fn follow_cursor(&self) -> Task<Message> {
+        let line = self.tabs[self.active].content.cursor().position.line;
+        match editor::follow_target(line, self.viewport.0, self.viewport.2) {
+            Some(y) => iced::widget::operation::scroll_to(
+                editor::scroll_id(),
+                scrollable::AbsoluteOffset { x: None, y: Some(y) },
+            ),
+            None => Task::none(),
+        }
+    }
+
+    pub fn subscription(&self) -> iced::Subscription<Message> {
+        iced::keyboard::listen().filter_map(|event| match event {
+            iced::keyboard::Event::KeyPressed { key, modifiers, .. }
+                if modifiers.command() && key.as_ref() == iced::keyboard::Key::Character("l") =>
+            {
+                Some(Message::ToggleGutter)
+            }
+            _ => None,
+        })
+    }
+
     pub fn view(&self) -> Element<'_, Message> {
         let p = self.palette;
-        let editor = text_editor(&self.tabs[self.active].content)
-            .height(Length::Fill)
-            .padding(12)
-            .on_action(Message::Edit)
-            .style(move |_, _| text_editor::Style {
-                background: p.bg.into(),
-                border: iced::Border { width: 0.0, ..p.edge() },
-                placeholder: p.dim,
-                value: p.fg,
-                selection: p.selection,
-            });
+        let editor = editor::view(&self.tabs[self.active], self.settings, self.viewport.1, &p);
         let page = column![tabbar::view(&self.tabs, self.active, &p), editor];
         stack![page, resize_handles()].into()
     }
