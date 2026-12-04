@@ -6,9 +6,11 @@ use std::path::PathBuf;
 
 use crate::buffer::{Buffer, SaveError, close_tab};
 use crate::files;
+use crate::find;
 use crate::palette::{self, Command, Step};
 use crate::syntax::Syntax;
 use crate::ui::editor::{self, Settings};
+use crate::ui::findbar;
 use crate::ui::theme::{Palette, Variant};
 use crate::ui::{palette as palette_ui, statusbar, tabbar};
 
@@ -20,6 +22,7 @@ pub struct App {
     open_palette: Option<palette::Open>,
     /// The tab whose unsaved changes are being asked about.
     closing: Option<usize>,
+    find: Option<findbar::State>,
     settings: Settings,
     /// Scroll offset and size of the editor's viewport, as last reported.
     viewport: (f32, f32, f32),
@@ -41,6 +44,14 @@ pub enum Message {
     PaletteMove(i32),
     PaletteRun(usize),
     PaletteClose,
+    FindOpen(bool),
+    FindQuery(String),
+    FindNext,
+    FindPrev,
+    ReplaceText(String),
+    ReplaceOne,
+    ReplaceAll,
+    FindClose,
     SelectTab(usize),
     CloseTab(usize),
     CloseActive,
@@ -70,6 +81,7 @@ impl App {
             variant: Variant::Dark,
             open_palette: None,
             closing: None,
+            find: None,
             settings: Settings {
                 gutter: false,
                 wrap: false,
@@ -130,7 +142,37 @@ impl App {
                 }
             }
             Message::PaletteRun(i) => return self.run_palette(i),
-            Message::PaletteClose => self.open_palette = None,
+            // Esc closes the palette if it is open, and otherwise the find bar.
+            Message::PaletteClose => {
+                if self.open_palette.take().is_none() {
+                    self.find = None;
+                }
+            }
+            Message::FindOpen(replace) => {
+                let query = self.find.take().map(|f| f.query).unwrap_or_default();
+                self.find = Some(findbar::State {
+                    query,
+                    with: String::new(),
+                    replace,
+                });
+                return iced::widget::operation::focus(findbar::find_id());
+            }
+            Message::FindQuery(query) => {
+                if let Some(f) = &mut self.find {
+                    f.query = query;
+                }
+                return self.select_match(false, true);
+            }
+            Message::ReplaceText(with) => {
+                if let Some(f) = &mut self.find {
+                    f.with = with;
+                }
+            }
+            Message::FindNext => return self.select_match(false, false),
+            Message::FindPrev => return self.select_match(true, false),
+            Message::ReplaceOne => return self.replace_one(),
+            Message::ReplaceAll => self.replace_all(),
+            Message::FindClose => self.find = None,
             Message::SelectTab(i) => self.active = i,
             Message::CloseTab(i) if self.tabs[i].dirty => self.closing = Some(i),
             Message::CloseTab(i) => close_tab(&mut self.tabs, &mut self.active, i),
@@ -227,6 +269,68 @@ impl App {
         })
     }
 
+    /// Selects the next (or previous) match of the find bar's text, moving the view to it. While
+    /// typing (`keep_place`) a match under the cursor stays put instead of jumping on.
+    fn select_match(&mut self, backwards: bool, keep_place: bool) -> Task<Message> {
+        let Some(find) = &self.find else { return Task::none() };
+        let content = &mut self.tabs[self.active].content;
+        let text = content.text();
+        let cursor = content.cursor();
+        let at = |p: iced::widget::text_editor::Position| find::offset(&text, p.line, p.column);
+        let (caret, anchor) = (at(cursor.position), cursor.selection.map_or(at(cursor.position), at));
+        let from = match (backwards, keep_place) {
+            (true, _) => caret.min(anchor),
+            (false, true) => caret.min(anchor),
+            (false, false) => caret.max(anchor),
+        };
+        let Some(range) = find::next(&text, &find.query, from, backwards) else {
+            return Task::none();
+        };
+        let pos = |off| {
+            let (line, column) = find::position(&text, off);
+            iced::widget::text_editor::Position { line, column }
+        };
+        content.move_to(iced::widget::text_editor::Cursor {
+            position: pos(range.end),
+            selection: Some(pos(range.start)),
+        });
+        self.follow_cursor()
+    }
+
+    /// Replaces the selected match and moves to the next one; with no match selected it only moves.
+    fn replace_one(&mut self) -> Task<Message> {
+        let Some(find) = &self.find else { return Task::none() };
+        let buffer = &mut self.tabs[self.active];
+        let selected = buffer.content.selection().unwrap_or_default();
+        if !buffer.read_only
+            && !find.query.is_empty()
+            && find::matches(&selected, &find.query)
+                .first()
+                .is_some_and(|r| r.len() == selected.len())
+        {
+            let with = find.with.clone();
+            buffer.content.perform(iced::widget::text_editor::Action::Edit(
+                iced::widget::text_editor::Edit::Paste(std::sync::Arc::new(with)),
+            ));
+            buffer.dirty = true;
+        }
+        self.select_match(false, false)
+    }
+
+    fn replace_all(&mut self) {
+        let Some(find) = &self.find else { return };
+        let buffer = &mut self.tabs[self.active];
+        if buffer.read_only {
+            return;
+        }
+        let (text, count) = find::replace_all(&buffer.content.text(), &find.query, &find.with);
+        if count > 0 {
+            buffer.content = iced::widget::text_editor::Content::with_text(&text);
+            buffer.dirty = true;
+        }
+        self.notice = Some(format!("{count} reemplazos"));
+    }
+
     fn show_palette(&mut self, step: Step) -> Task<Message> {
         self.open_palette = Some(palette::Open::new(step));
         iced::widget::operation::focus(palette_ui::input_id())
@@ -243,6 +347,8 @@ impl App {
                 Command::ToggleWrap => self.settings.wrap = !self.settings.wrap,
                 Command::Open => return self.update(Message::OpenDialog),
                 Command::SaveAs => return self.save_as(self.active),
+                Command::Find => return self.update(Message::FindOpen(false)),
+                Command::Replace => return self.update(Message::FindOpen(true)),
                 Command::ReopenWithEncoding => return self.show_palette(Step::ReopenEncoding),
                 Command::ChangeTheme => return self.show_palette(Step::Theme),
                 Command::ChangeSyntax => return self.show_palette(Step::Syntax),
@@ -293,6 +399,12 @@ impl App {
             Event::KeyPressed { key, modifiers, .. } => match key.as_ref() {
                 Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("l") => Some(Message::ToggleGutter),
                 Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("p") => Some(Message::OpenPalette),
+                Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("f") => {
+                    Some(Message::FindOpen(false))
+                }
+                Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("h") => {
+                    Some(Message::FindOpen(true))
+                }
                 Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("o") => Some(Message::OpenDialog),
                 Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("n") => Some(Message::NewTab),
                 Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("w") => Some(Message::CloseActive),
@@ -314,11 +426,12 @@ impl App {
     pub fn view(&self) -> Element<'_, Message> {
         let p = self.palette;
         let editor = editor::view(&self.tabs[self.active], self.settings, self.viewport.1, &p);
-        let page = column![
-            tabbar::view(&self.tabs, self.active, self.closing, &p),
-            editor,
-            statusbar::view(&self.tabs[self.active], self.notice.as_deref(), &p)
-        ];
+        let mut page = column![tabbar::view(&self.tabs, self.active, self.closing, &p), editor];
+        if let Some(find) = &self.find {
+            let count = find::matches(&self.tabs[self.active].content.text(), &find.query).len();
+            page = page.push(findbar::view(find, count, &p));
+        }
+        let page = page.push(statusbar::view(&self.tabs[self.active], self.notice.as_deref(), &p));
         let mut layers = stack![page, resize_handles()];
         if let Some(open) = &self.open_palette {
             layers = layers.push(palette_ui::view(open, &p));
@@ -435,5 +548,65 @@ mod tests {
         let _ = app.update(Message::CloseTab(1));
         let _ = app.update(Message::CloseSave(1));
         assert_eq!((app.tabs.len(), app.closing), (1, None));
+    }
+
+    fn app_with(dir: &str, name: &str, content: &[u8]) -> App {
+        let dir = scratch(dir);
+        fs::write(dir.join(name), content).unwrap();
+        let (mut app, _) = App::new();
+        app.open_path(dir.join(name));
+        app
+    }
+
+    fn search(app: &mut App, query: &str, with: &str) {
+        let _ = app.update(Message::FindOpen(true));
+        let _ = app.update(Message::FindQuery(query.into()));
+        let _ = app.update(Message::ReplaceText(with.into()));
+    }
+
+    #[test]
+    fn replace_all_rewrites_every_match_and_marks_the_buffer_dirty() {
+        let mut app = app_with("rall", "a.txt", b"foo Foo\n");
+        search(&mut app, "foo", "bar");
+        let _ = app.update(Message::ReplaceAll);
+        assert_eq!(app.tabs[0].content.text(), "bar bar\n");
+        assert!(app.tabs[0].dirty);
+        assert_eq!(app.notice.as_deref(), Some("2 reemplazos"));
+    }
+
+    #[test]
+    fn replace_all_with_an_empty_search_changes_nothing() {
+        let mut app = app_with("rempty", "a.txt", b"abc\n");
+        search(&mut app, "", "x");
+        let _ = app.update(Message::ReplaceAll);
+        assert_eq!(app.tabs[0].content.text(), "abc\n");
+        assert!(!app.tabs[0].dirty);
+    }
+
+    #[test]
+    fn replace_all_does_not_touch_a_read_only_buffer() {
+        let mut app = app_with("rro", "b.bin", b"a\0a");
+        search(&mut app, "a", "z");
+        let _ = app.update(Message::ReplaceAll);
+        assert_eq!(app.tabs[0].content.text(), "a\0a");
+    }
+
+    #[test]
+    fn typing_a_search_selects_the_first_match_and_next_moves_on() {
+        let mut app = app_with("sel", "a.txt", b"one two\ntwo\n");
+        search(&mut app, "two", "");
+        assert_eq!(app.tabs[0].content.selection().as_deref(), Some("two"));
+        assert_eq!(app.tabs[0].content.cursor().position.line, 0);
+        let _ = app.update(Message::FindNext);
+        assert_eq!(app.tabs[0].content.cursor().position.line, 1);
+    }
+
+    #[test]
+    fn replace_one_replaces_the_selected_match_and_moves_to_the_next() {
+        let mut app = app_with("r1", "a.txt", b"a a a\n");
+        search(&mut app, "a", "b");
+        let _ = app.update(Message::ReplaceOne);
+        assert_eq!(app.tabs[0].content.text(), "b a a\n");
+        assert_eq!(app.tabs[0].content.selection().as_deref(), Some("a"));
     }
 }

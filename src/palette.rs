@@ -8,6 +8,8 @@ use encoding_rs::{
 pub enum Command {
     Open,
     SaveAs,
+    Find,
+    Replace,
     ChangeTheme,
     ToggleWrap,
     ChangeSyntax,
@@ -27,6 +29,8 @@ impl Command {
         match self {
             Command::Open => "Abrir archivo…",
             Command::SaveAs => "Guardar como…",
+            Command::Find => "Buscar…",
+            Command::Replace => "Buscar y reemplazar…",
             Command::ChangeTheme => "Cambiar tema",
             Command::ToggleWrap => "Activar o desactivar el ajuste de línea",
             Command::ChangeSyntax => "Cambiar sintaxis",
