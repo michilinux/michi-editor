@@ -21,6 +21,8 @@ pub struct Palette {
     /// The identity orange as text. On the light theme the palette asks for a darker variant.
     pub accent_text: Color,
     pub error: Color,
+    /// The identity orange mixed into the surface (20% on dark, 25% on light): the selected row.
+    pub accent_tint: Color,
     pub selection: Color,
     pub hover: Color,
     pub string: Color,
@@ -42,6 +44,7 @@ impl Palette {
                 accent: Color::from_rgb8(0xFF, 0x9F, 0x43),
                 accent_text: Color::from_rgb8(0xFF, 0x9F, 0x43),
                 error: Color::from_rgb8(0xEE, 0x53, 0x96),
+                accent_tint: Color::from_rgb8(0x53, 0x40, 0x2D),
                 selection: Color::from_rgb8(0x52, 0x52, 0x53),
                 hover: Color::from_rgb8(0x2A, 0x2A, 0x2A),
                 string: Color::from_rgb8(0x25, 0xBE, 0x6A),
@@ -57,6 +60,7 @@ impl Palette {
                 accent: Color::from_rgb8(0xFF, 0x9F, 0x43),
                 accent_text: Color::from_rgb8(0xA8, 0x54, 0x00),
                 error: Color::from_rgb8(0xD9, 0x36, 0x78),
+                accent_tint: Color::from_rgb8(0xFF, 0xE7, 0xD0),
                 selection: Color::from_rgb8(0xD8, 0xD8, 0xD4),
                 hover: Color::from_rgb8(0xE5, 0xE5, 0xE2),
                 string: Color::from_rgb8(0x16, 0x86, 0x4A),
