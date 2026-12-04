@@ -4,6 +4,7 @@ use encoding_rs::{Encoding, UTF_8};
 use iced::widget::text_editor;
 
 use crate::encoding::{self, Eol};
+use crate::syntax::Syntax;
 
 pub struct Buffer {
     pub path: Option<PathBuf>,
@@ -14,6 +15,7 @@ pub struct Buffer {
     pub dirty: bool,
     /// Binary files are shown lossily and can never be written back.
     pub read_only: bool,
+    pub syntax: Syntax,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -32,11 +34,13 @@ impl Buffer {
             eol: Eol::Lf,
             dirty: false,
             read_only: false,
+            syntax: Syntax::Plain,
         }
     }
 
     pub fn from_bytes(path: PathBuf, bytes: &[u8]) -> Buffer {
         let d = encoding::decode(bytes);
+        let syntax = Syntax::from_path(&path);
         Buffer {
             path: Some(path),
             content: text_editor::Content::with_text(&d.text),
@@ -45,6 +49,7 @@ impl Buffer {
             eol: d.eol,
             dirty: false,
             read_only: d.binary,
+            syntax,
         }
     }
 

@@ -3,7 +3,9 @@ use iced::{Alignment, Element, Font, Length, Pixels, border, widget::text::LineH
 
 use crate::app::Message;
 use crate::buffer::Buffer;
+use crate::ui::highlight::{self, SyntaxHighlighter};
 use crate::ui::theme::Palette;
+use iced::advanced::text::highlighter::Format;
 
 pub const FONT_SIZE: f32 = 14.0;
 pub const LINE_HEIGHT: f32 = 20.0;
@@ -45,6 +47,16 @@ pub fn gutter_width(lines: usize) -> f32 {
 pub fn view<'a>(buffer: &'a Buffer, s: Settings, viewport_width: f32, p: &Palette) -> Element<'a, Message> {
     let p = *p;
     let editor = text_editor(&buffer.content)
+        .highlight_with::<SyntaxHighlighter>(
+            highlight::Settings {
+                syntax: buffer.syntax,
+                palette: p,
+            },
+            |color, _| Format {
+                color: Some(*color),
+                font: None,
+            },
+        )
         .font(Font::MONOSPACE)
         .size(FONT_SIZE)
         .line_height(LineHeight::Absolute(Pixels(LINE_HEIGHT)))
