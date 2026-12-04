@@ -12,7 +12,12 @@ pub enum Message {
 
 impl App {
     pub fn new() -> (App, Task<Message>) {
-        (App { content: text_editor::Content::new() }, Task::none())
+        (
+            App {
+                content: text_editor::Content::new(),
+            },
+            Task::none(),
+        )
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -23,6 +28,9 @@ impl App {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
-        text_editor(&self.content).height(Length::Fill).on_action(Message::Edit).into()
+        text_editor(&self.content)
+            .height(Length::Fill)
+            .on_action(Message::Edit)
+            .into()
     }
 }
