@@ -18,10 +18,15 @@ pub enum Command {
 }
 
 impl Command {
-    pub const ALL: [Command; 4] = [
+    pub const ALL: [Command; 9] = [
+        Command::Open,
+        Command::SaveAs,
+        Command::Find,
+        Command::Replace,
         Command::ChangeTheme,
         Command::ToggleWrap,
         Command::ChangeSyntax,
+        Command::ReopenWithEncoding,
         Command::SaveWithEncoding,
     ];
 
@@ -134,6 +139,27 @@ mod tests {
     #[test]
     fn filter_no_match_returns_empty() {
         assert!(filter("zzz", &labels()).is_empty());
+    }
+
+    #[test]
+    fn the_palette_lists_every_command_once() {
+        // The match fails to compile when a Command is added without being counted here.
+        let counted = |c: Command| match c {
+            Command::Open
+            | Command::SaveAs
+            | Command::Find
+            | Command::Replace
+            | Command::ChangeTheme
+            | Command::ToggleWrap
+            | Command::ChangeSyntax
+            | Command::ReopenWithEncoding
+            | Command::SaveWithEncoding => 1,
+        };
+        assert_eq!(Command::ALL.iter().map(|&c| counted(c)).sum::<usize>(), 9);
+        let mut labels: Vec<_> = Command::ALL.iter().map(|c| c.label()).collect();
+        labels.sort();
+        labels.dedup();
+        assert_eq!(labels.len(), 9);
     }
 
     #[test]
