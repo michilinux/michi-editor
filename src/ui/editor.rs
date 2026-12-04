@@ -1,5 +1,5 @@
 use iced::widget::{Id, row, scrollable, text, text_editor};
-use iced::{Alignment, Element, Font, Length, Pixels, border, widget::text::LineHeight};
+use iced::{Alignment, Element, Font, Length, Pixels, Size, border, widget::text::LineHeight};
 
 use crate::app::Message;
 use crate::buffer::Buffer;
@@ -14,7 +14,7 @@ pub const PAD: f32 = 12.0;
 const SCROLLBAR: f32 = 6.0;
 /// A monospace glyph's width at `FONT_SIZE`; the editor has no horizontal extent of its own, so its
 /// width is the longest line times this.
-const CHAR_WIDTH: f32 = FONT_SIZE * 0.6;
+pub const CHAR_WIDTH: f32 = FONT_SIZE * 0.6;
 
 pub fn scroll_id() -> Id {
     Id::new("editor-scroll")
@@ -39,14 +39,66 @@ pub fn follow_target(line: usize, top: f32, height: f32) -> Option<f32> {
     }
 }
 
+/// Columns `line` spans on screen: a tab runs to the next multiple of 8 and CJK or emoji take two.
+// ponytail: a hand-made table of the wide ranges instead of the unicode-width crate.
+pub fn display_cols(line: &str) -> usize {
+    line.chars().fold(0, |col, c| match c as u32 {
+        9 => col + 8 - col % 8,
+        0x1100..=0x115F
+        | 0x2E80..=0xA4CF
+        | 0xAC00..=0xD7A3
+        | 0xF900..=0xFAFF
+        | 0xFE30..=0xFE6F
+        | 0xFF00..=0xFF60
+        | 0xFFE0..=0xFFE6
+        | 0x1F300..=0x1FAFF
+        | 0x20000..=0x3FFFD => col + 2,
+        _ => col + 1,
+    })
+}
+
+/// Width and minimum height of the text area: as wide as the longest line, but never smaller than
+/// the viewport, so a click anywhere in an empty or short file still lands in the editor.
+fn body_extent(longest_cols: usize, gutter: f32, view: Size) -> (f32, f32) {
+    let width = ((longest_cols + 1) as f32 * CHAR_WIDTH).max(view.width - gutter - 2.0 * PAD);
+    (width, (view.height - 2.0 * PAD).max(0.0))
+}
+
+/// Where to scroll sideways so the cursor, `x` pixels into the content, stays visible.
+pub fn follow_x(x: f32, left: f32, width: f32) -> Option<f32> {
+    if x < left {
+        Some((x - PAD).max(0.0))
+    } else if x + CHAR_WIDTH + PAD > left + width {
+        Some(x + CHAR_WIDTH + PAD - width)
+    } else {
+        None
+    }
+}
+
+/// Tab types four spaces. Ctrl+Tab is left for switching tabs, everything else is iced's default.
+fn tab_binding(press: text_editor::KeyPress) -> Option<text_editor::Binding<Message>> {
+    use iced::keyboard::{Key, key::Named};
+    if press.key != Key::Named(Named::Tab) {
+        return text_editor::Binding::from_key_press(press);
+    }
+    let focused = matches!(press.status, text_editor::Status::Focused { .. });
+    (focused && !press.modifiers.command() && !press.modifiers.shift())
+        .then(|| text_editor::Binding::Sequence(vec![text_editor::Binding::Insert(' '); 4]))
+}
+
 /// Width of the line-number column for a file with `lines` lines.
 pub fn gutter_width(lines: usize) -> f32 {
     let digits = lines.to_string().len().max(2);
     digits as f32 * CHAR_WIDTH + 2.0 * PAD
 }
 
-pub fn view<'a>(buffer: &'a Buffer, s: Settings, viewport_width: f32, p: &Palette) -> Element<'a, Message> {
+/// The editor sized to the space it is given, which only `responsive` knows.
+pub fn view<'a>(buffer: &'a Buffer, s: Settings, p: &Palette) -> Element<'a, Message> {
     let p = *p;
+    iced::widget::responsive(move |size| build(buffer, s, p, size)).into()
+}
+
+fn build<'a>(buffer: &'a Buffer, s: Settings, p: Palette, size: Size) -> Element<'a, Message> {
     let editor = text_editor(&buffer.content)
         .highlight_with::<SyntaxHighlighter>(
             highlight::Settings {
@@ -62,6 +114,7 @@ pub fn view<'a>(buffer: &'a Buffer, s: Settings, viewport_width: f32, p: &Palett
         .size(FONT_SIZE)
         .line_height(LineHeight::Absolute(Pixels(LINE_HEIGHT)))
         .on_action(Message::Edit)
+        .key_binding(tab_binding)
         .style(move |_, _| text_editor::Style {
             background: p.bg.into(),
             border: iced::Border { width: 0.0, ..p.edge() },
@@ -94,16 +147,18 @@ pub fn view<'a>(buffer: &'a Buffer, s: Settings, viewport_width: f32, p: &Palett
                 .width(gutter_width(lines)),
         );
     }
-    let longest = buffer
-        .content
-        .lines()
-        .map(|l| l.text.chars().count())
-        .max()
-        .unwrap_or(0);
+    let longest = buffer.content.lines().map(|l| display_cols(&l.text)).max().unwrap_or(0);
     let gutter = if s.gutter { gutter_width(lines) } else { 0.0 };
     // At least the visible width, so a click right of a short line still lands in the editor.
-    let width = ((longest + 1) as f32 * CHAR_WIDTH).max(viewport_width - gutter - 2.0 * PAD);
-    body = body.push(editor.height(Length::Shrink).width(Pixels(width)).padding(0));
+    let (width, min_height) = body_extent(longest, gutter, size);
+    body = body.push(
+        editor
+            .height(Length::Shrink)
+            .min_height(min_height)
+            .width(Pixels(width))
+            .wrapping(text::Wrapping::None)
+            .padding(0),
+    );
 
     scrollable(iced::widget::container(body).padding(PAD))
         .id(scroll_id())
@@ -120,6 +175,7 @@ pub fn view<'a>(buffer: &'a Buffer, s: Settings, viewport_width: f32, p: &Palett
                 .margin(0),
         })
         .on_scroll(|v| Message::Scrolled {
+            x: v.absolute_offset().x,
             y: v.absolute_offset().y,
             width: v.bounds().width,
             height: v.bounds().height,
@@ -177,5 +233,54 @@ mod tests {
     fn the_gutter_grows_with_the_digit_count() {
         assert!(gutter_width(1000) > gutter_width(99));
         assert_eq!(gutter_width(5), gutter_width(9));
+    }
+
+    #[test]
+    fn tabs_and_wide_characters_take_more_columns() {
+        assert_eq!(display_cols("abc"), 3);
+        assert_eq!(display_cols("\t\tfoo"), 19);
+        assert_eq!(display_cols("a\tb"), 9);
+        assert_eq!(display_cols("日本"), 4);
+    }
+
+    #[test]
+    fn an_empty_file_still_fills_the_whole_viewport() {
+        let (width, min_height) = body_extent(0, 0.0, Size::new(800.0, 500.0));
+        assert_eq!(width, 800.0 - 2.0 * PAD);
+        assert_eq!(min_height, 500.0 - 2.0 * PAD);
+    }
+
+    #[test]
+    fn a_long_line_widens_the_editor_past_the_viewport() {
+        let (width, _) = body_extent(200, 0.0, Size::new(800.0, 500.0));
+        assert_eq!(width, 201.0 * CHAR_WIDTH);
+    }
+
+    #[test]
+    fn the_view_follows_the_cursor_sideways() {
+        assert_eq!(follow_x(100.0, 0.0, 400.0), None);
+        assert_eq!(follow_x(900.0, 0.0, 400.0), Some(900.0 + CHAR_WIDTH + PAD - 400.0));
+        assert_eq!(follow_x(50.0, 300.0, 400.0), Some(50.0 - PAD));
+    }
+
+    #[test]
+    fn tab_inserts_four_spaces_but_ctrl_tab_is_left_alone() {
+        use iced::keyboard::{
+            Key, Modifiers,
+            key::{Code, Named, Physical},
+        };
+        let press = |modifiers| text_editor::KeyPress {
+            key: Key::Named(Named::Tab),
+            modified_key: Key::Named(Named::Tab),
+            physical_key: Physical::Code(Code::Tab),
+            modifiers,
+            text: Some("\t".into()),
+            status: text_editor::Status::Focused { is_hovered: false },
+        };
+        assert!(matches!(
+            tab_binding(press(Modifiers::empty())),
+            Some(text_editor::Binding::Sequence(v)) if v.len() == 4
+        ));
+        assert!(tab_binding(press(Modifiers::COMMAND)).is_none());
     }
 }

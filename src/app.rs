@@ -28,8 +28,8 @@ pub struct App {
     /// Where the config is saved; `None` keeps it in memory, as the tests do.
     config_path: Option<PathBuf>,
     settings: Settings,
-    /// Scroll offset and size of the editor's viewport, as last reported.
-    viewport: (f32, f32, f32),
+    /// Scroll offsets (x, y) and size of the editor's viewport, as last reported.
+    viewport: (f32, f32, f32, f32),
     /// A message for the status bar, such as a failed save.
     notice: Option<String>,
 }
@@ -37,7 +37,7 @@ pub struct App {
 #[derive(Debug, Clone)]
 pub enum Message {
     Edit(text_editor::Action),
-    Scrolled { y: f32, width: f32, height: f32 },
+    Scrolled { x: f32, y: f32, width: f32, height: f32 },
     ToggleGutter,
     Undo,
     Redo,
@@ -102,7 +102,7 @@ impl App {
                 wrap: false,
                 font,
             },
-            viewport: (0.0, 0.0, 0.0),
+            viewport: (0.0, 0.0, 0.0, 0.0),
             notice: None,
         };
         (app, Task::none())
@@ -140,7 +140,7 @@ impl App {
                     return self.follow_cursor();
                 }
             }
-            Message::Scrolled { y, width, height } => self.viewport = (y, width, height),
+            Message::Scrolled { x, y, width, height } => self.viewport = (x, y, width, height),
             Message::Undo | Message::Redo if self.tabs[self.active].read_only => {}
             Message::Undo => {
                 self.tabs[self.active].undo();
@@ -459,15 +459,27 @@ impl App {
         Task::none()
     }
 
+    /// Scrolls so the cursor is on screen, in both directions.
     fn follow_cursor(&self) -> Task<Message> {
-        let line = self.tabs[self.active].content.cursor().position.line;
-        match editor::follow_target(line, self.viewport.0, self.viewport.2) {
-            Some(y) => iced::widget::operation::scroll_to(
-                editor::scroll_id(),
-                scrollable::AbsoluteOffset { x: None, y: Some(y) },
-            ),
-            None => Task::none(),
+        let content = &self.tabs[self.active].content;
+        let at = content.cursor().position;
+        let (x, y, width, height) = self.viewport;
+        let y = editor::follow_target(at.line, y, height);
+        // The column is a byte offset into the line.
+        let before = content
+            .line(at.line)
+            .and_then(|l| l.text.get(..at.column).map(editor::display_cols))
+            .unwrap_or(0);
+        let gutter = if self.settings.gutter {
+            editor::gutter_width(content.line_count())
+        } else {
+            0.0
+        };
+        let x = editor::follow_x(editor::PAD + gutter + before as f32 * editor::CHAR_WIDTH, x, width);
+        if x.is_none() && y.is_none() {
+            return Task::none();
         }
+        iced::widget::operation::scroll_to(editor::scroll_id(), scrollable::AbsoluteOffset { x, y })
     }
 
     pub fn subscription(&self) -> iced::Subscription<Message> {
@@ -487,7 +499,7 @@ impl App {
 
     pub fn view(&self) -> Element<'_, Message> {
         let p = self.palette;
-        let editor = editor::view(&self.tabs[self.active], self.settings, self.viewport.1, &p);
+        let editor = editor::view(&self.tabs[self.active], self.settings, &p);
         let mut page = column![tabbar::view(&self.tabs, self.active, self.closing, &p), editor];
         if let Some(find) = &self.find {
             let count = find::matches(&self.tabs[self.active].content.text(), &find.query).len();
