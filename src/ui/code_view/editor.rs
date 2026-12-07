@@ -7,6 +7,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::document::{Document, Position};
 use super::history::{Caret, Edit, History, Kind as StepKind, end_of};
+use super::width;
 use super::wrap::{self, VisualRows, breaks};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -380,14 +381,7 @@ impl Editor {
         let start = if sub == 0 { 0 } else { cuts[sub - 1] };
         let end = cuts.get(sub).copied().unwrap_or(text.len());
         let row = &text[start..end];
-        // a row that wraps on has no place of its own at its end: that one is the next row's start
-        let room = row.graphemes(true).count();
-        let room = if sub < cuts.len() { room.saturating_sub(1) } else { room };
-        let col = row
-            .grapheme_indices(true)
-            .nth(want.min(room))
-            .map_or(row.len(), |(i, _)| i);
-        Position::new(line, start + col)
+        Position::new(line, start + place(row, want, sub < cuts.len()))
     }
 
     /// Where the rows of a line after the first begin; empty if it does not wrap.
@@ -415,7 +409,7 @@ impl Editor {
 
     fn chars_before(&self, at: Position) -> usize {
         let start = self.visual_row(at).1.start;
-        self.line(at.line)[start..at.col].graphemes(true).count()
+        width::columns(&self.line(at.line)[start..at.col])
     }
 
     /// The position one character back (a whole grapheme cluster: a letter with its accents, an emoji
@@ -521,6 +515,25 @@ impl Editor {
         self.cursor = self.doc.clamp(start);
         self.anchor = None;
         self.want = None;
+    }
+}
+
+/// The byte of `row` a vertical move lands on when it wants to be `want` columns in: the last place
+/// that is not past that column, so a wide character the column falls inside is not stepped over. A row
+/// that wraps on has no place of its own at its end (that is the next row's start), so there the move
+/// stops before its last character.
+fn place(row: &str, want: usize, wraps_on: bool) -> usize {
+    let mut used = 0;
+    for (at, cluster) in row.grapheme_indices(true) {
+        let next = used + width::grapheme(cluster);
+        if next > want {
+            return at;
+        }
+        used = next;
+    }
+    match row.grapheme_indices(true).next_back() {
+        Some((last, _)) if wraps_on => last,
+        _ => row.len(),
     }
 }
 
@@ -1456,5 +1469,47 @@ mod tests {
     fn a_new_editor_has_one_row_per_line() {
         let e = editor("a\nb\nc");
         assert_eq!((e.rows().total(), e.cursor_row()), (3, 0));
+    }
+
+    #[test]
+    fn vertical_moves_keep_the_visual_column_across_wide_characters() {
+        let mut e = editor("日本語\nabcdef");
+        at(&mut e, 0, 3); // after 日: two columns in
+        mv(&mut e, Motion::Down);
+        assert_eq!(cursor(&e), (1, 2), "two columns, not one character");
+        at(&mut e, 1, 4);
+        mv(&mut e, Motion::Up);
+        assert_eq!(cursor(&e), (0, 6), "four columns is after 日本");
+    }
+
+    #[test]
+    fn a_wide_character_straddling_the_wanted_column_is_not_passed() {
+        let mut e = editor("日本語\nabcdef");
+        at(&mut e, 1, 3);
+        mv(&mut e, Motion::Up);
+        assert_eq!(
+            cursor(&e),
+            (0, 3),
+            "column 3 is inside 本, so the cursor stays before it"
+        );
+    }
+
+    #[test]
+    fn the_wanted_column_survives_a_trip_through_a_wide_line() {
+        let mut e = editor("abcdef\n日\nabcdef");
+        at(&mut e, 0, 5);
+        mv(&mut e, Motion::Down);
+        assert_eq!(cursor(&e), (1, 3), "the end of the short wide line");
+        mv(&mut e, Motion::Down);
+        assert_eq!(cursor(&e), (2, 5), "five columns again");
+    }
+
+    #[test]
+    fn wrapped_rows_of_wide_text_move_by_columns_too() {
+        // at 8 columns: "日本語日" | "本語"
+        let mut e = wrapped("日本語日本語", 8);
+        at(&mut e, 0, 6); // after 日本: four columns
+        mv(&mut e, Motion::Down);
+        assert_eq!(cursor(&e), (0, 18), "four columns is all of the short last row");
     }
 }
