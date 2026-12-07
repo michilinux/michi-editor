@@ -261,7 +261,7 @@ mod tests {
     use super::*;
 
     /// The rows the breaks cut the line into.
-    fn rows<'a>(line: &'a str, cols: usize) -> Vec<&'a str> {
+    fn rows(line: &str, cols: usize) -> Vec<&str> {
         let mut cuts = vec![0];
         cuts.extend(breaks(line, cols));
         cuts.push(line.len());
