@@ -425,6 +425,7 @@ fn keys(key: &Key, modifiers: Modifiers, text: Option<&str>, page: isize) -> Key
         Key::Named(Named::Backspace) => one(if word { Action::BackspaceWord } else { Action::Backspace }),
         Key::Named(Named::Delete) => one(if word { Action::DeleteWord } else { Action::Delete }),
         Key::Named(Named::Enter) => one(Action::Enter),
+        Key::Named(Named::Tab) if modifiers.command() || select => Keys::Ignore,
         Key::Named(Named::Tab) => Keys::Actions(vec![Action::Insert(' '); TAB]),
         Key::Character(c) if modifiers.command() => match c.to_ascii_lowercase().as_str() {
             "a" => one(Action::SelectAll),
@@ -1014,6 +1015,13 @@ mod tests {
             press(named(Named::Tab), Modifiers::empty(), Some("\t")),
             Keys::Actions(vec![Action::Insert(' '); 4])
         );
+    }
+
+    #[test]
+    fn ctrl_tab_and_shift_tab_are_left_to_the_application() {
+        let press = |m| keys(&Key::Named(Named::Tab), m, Some("\t"), 10);
+        assert_eq!(press(Modifiers::CTRL), Keys::Ignore);
+        assert_eq!(press(Modifiers::SHIFT), Keys::Ignore);
     }
 
     #[test]

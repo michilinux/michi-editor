@@ -97,6 +97,23 @@ pub struct Editor {
     pending: Vec<Edit>,
 }
 
+impl Action {
+    /// Whether performing it can change the text. Undo and redo are not: they restore it.
+    pub fn is_edit(&self) -> bool {
+        matches!(
+            self,
+            Action::Insert(_)
+                | Action::Commit(_)
+                | Action::Paste(_)
+                | Action::Enter
+                | Action::Backspace
+                | Action::Delete
+                | Action::BackspaceWord
+                | Action::DeleteWord
+        )
+    }
+}
+
 impl Editor {
     pub fn new(doc: Document) -> Editor {
         let mut editor = Editor {
@@ -192,17 +209,7 @@ impl Editor {
         };
         // composing text does not move the cursor, so it does not end where it is shown
         let keep_upstream = matches!(action, Action::Preedit { .. });
-        let is_edit = matches!(
-            action,
-            Action::Insert(_)
-                | Action::Commit(_)
-                | Action::Paste(_)
-                | Action::Enter
-                | Action::Backspace
-                | Action::Delete
-                | Action::BackspaceWord
-                | Action::DeleteWord
-        );
+        let is_edit = action.is_edit();
         if !matches!(action, Action::Preedit { .. } | Action::Commit(_)) {
             // moving, clicking, undoing: whatever was being composed is abandoned
             self.preedit = None;
@@ -1714,5 +1721,21 @@ mod tests {
         mv(&mut e, Motion::LineEnd);
         e.perform(Action::Wrap(Some(4)));
         assert_eq!(e.cursor_row(), 0, "telling the same width changes nothing");
+    }
+
+    #[test]
+    fn only_actions_that_write_are_edits() {
+        assert!(Action::Insert('a').is_edit());
+        assert!(Action::Paste("x".into()).is_edit());
+        assert!(Action::Backspace.is_edit());
+        assert!(!Action::Undo.is_edit());
+        assert!(!Action::SelectAll.is_edit());
+        assert!(
+            !Action::Move {
+                motion: Motion::Left,
+                select: false
+            }
+            .is_edit()
+        );
     }
 }
