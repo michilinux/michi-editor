@@ -102,8 +102,8 @@ fn gutter_width(lines: usize, column: f32) -> f32 {
 }
 
 /// Where the text starts, from the left edge of the widget, for a document of `lines` lines.
-pub fn text_left(lines: usize, column: f32) -> f32 {
-    gutter_width(lines, column) + PAD
+pub fn text_left(gutter: bool, lines: usize, column: f32) -> f32 {
+    PAD + if gutter { gutter_width(lines, column) } else { 0.0 }
 }
 
 /// The paragraphs of the rows near the viewport, by line index. It holds at most the visible rows
@@ -248,6 +248,7 @@ pub struct CodeView<'a, Message> {
     style: Style,
     syntax: Syntax,
     wrap: bool,
+    gutter: bool,
 }
 
 impl<'a, Message> CodeView<'a, Message> {
@@ -268,12 +269,19 @@ impl<'a, Message> CodeView<'a, Message> {
             style,
             syntax: Syntax::Plain,
             wrap: false,
+            gutter: true,
         }
     }
 
     /// Wraps lines at the width of the view. The scroll area should then scroll only vertically.
     pub fn wrap(mut self, wrap: bool) -> Self {
         self.wrap = wrap;
+        self
+    }
+
+    /// Shows the line numbers (the default) or leaves their column out.
+    pub fn gutter(mut self, gutter: bool) -> Self {
+        self.gutter = gutter;
         self
     }
 
@@ -299,7 +307,7 @@ impl<'a, Message> CodeView<'a, Message> {
 
     /// Where the text starts, from the left edge of the widget: past the gutter and a margin.
     fn left<P>(&self, state: &State<P>) -> f32 {
-        gutter_width(self.editor.document().line_count(), state.column.get()) + PAD
+        text_left(self.gutter, self.editor.document().line_count(), state.column.get())
     }
 
     fn paragraph<P: Paragraph<Font = Font>>(&self, line: &str, column: f32, spans: &[(Range<usize>, Kind)]) -> P {
@@ -755,34 +763,36 @@ where
         // before any text, so a background quad alone would not hide the text scrolled under it. It
         // stays at the left edge of the view when the text scrolls sideways; its rows scroll with the
         // text, so they cannot drift. Only the first row of a wrapped line carries its number.
-        let lines = doc.line_count();
-        let gutter = gutter_width(lines, column);
-        let number_width = number_width(lines, column);
-        let mut numbers = state.numbers.borrow_mut();
-        let numbered: Vec<&&RowRef> = shown.iter().filter(|r| r.range.start == 0).collect();
-        numbers.retain(match (numbered.first(), numbered.last()) {
-            (Some(top), Some(bottom)) => top.line..bottom.line + 1,
-            _ => 0..0,
-        });
-        let strip = Rectangle::new(Point::new(visible.x, visible.y), Size::new(gutter, visible.height));
-        renderer.with_layer(strip, |renderer| {
-            renderer.fill_quad(
-                renderer::Quad {
-                    bounds: strip,
-                    ..renderer::Quad::default()
-                },
-                self.style.gutter_background,
-            );
-            for row in numbered {
-                let label = (row.line + 1).to_string();
-                let paragraph = numbers.get_or_create(row.line, number_width.to_bits() as u64, || {
-                    <Renderer::Paragraph as Paragraph>::with_text(self.text(&label, number_width))
-                });
-                let x = flush_right(visible.x + GUTTER_PAD, number_width, paragraph.min_width());
-                let top = bounds.y + PAD + row.vrow as f32 * self.line_height;
-                renderer.fill_paragraph(paragraph, Point::new(x, top), self.style.gutter_text, strip);
-            }
-        });
+        if self.gutter {
+            let lines = doc.line_count();
+            let gutter = gutter_width(lines, column);
+            let number_width = number_width(lines, column);
+            let mut numbers = state.numbers.borrow_mut();
+            let numbered: Vec<&&RowRef> = shown.iter().filter(|r| r.range.start == 0).collect();
+            numbers.retain(match (numbered.first(), numbered.last()) {
+                (Some(top), Some(bottom)) => top.line..bottom.line + 1,
+                _ => 0..0,
+            });
+            let strip = Rectangle::new(Point::new(visible.x, visible.y), Size::new(gutter, visible.height));
+            renderer.with_layer(strip, |renderer| {
+                renderer.fill_quad(
+                    renderer::Quad {
+                        bounds: strip,
+                        ..renderer::Quad::default()
+                    },
+                    self.style.gutter_background,
+                );
+                for row in numbered {
+                    let label = (row.line + 1).to_string();
+                    let paragraph = numbers.get_or_create(row.line, number_width.to_bits() as u64, || {
+                        <Renderer::Paragraph as Paragraph>::with_text(self.text(&label, number_width))
+                    });
+                    let x = flush_right(visible.x + GUTTER_PAD, number_width, paragraph.min_width());
+                    let top = bounds.y + PAD + row.vrow as f32 * self.line_height;
+                    renderer.fill_paragraph(paragraph, Point::new(x, top), self.style.gutter_text, strip);
+                }
+            });
+        }
 
         let ns = started.elapsed().as_nanos() as u64;
         stats::DRAWS.fetch_add(1, Relaxed);
@@ -1125,5 +1135,11 @@ mod tests {
             row_fingerprint("a", &spans, dark.key())
         );
         assert_eq!(dark.color(Kind::Punct), Color::WHITE);
+    }
+
+    #[test]
+    fn without_a_gutter_the_text_starts_at_the_margin() {
+        assert_eq!(text_left(false, 50_000, 8.0), PAD);
+        assert_eq!(text_left(true, 50_000, 8.0), gutter_width(50_000, 8.0) + PAD);
     }
 }

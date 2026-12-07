@@ -179,7 +179,7 @@ impl App {
             .document()
             .line(at.line)
             .map_or(0, |l| l[..at.col].graphemes(true).count());
-        let left = text_left(self.editor.document().line_count(), COLUMN);
+        let left = text_left(true, self.editor.document().line_count(), COLUMN);
         let (x, y) = (
             left + chars as f32 * COLUMN,
             PAD + self.editor.cursor_row() as f32 * LINE_HEIGHT,
