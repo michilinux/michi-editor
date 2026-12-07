@@ -22,6 +22,7 @@ pub struct App {
     variant: Variant,
     open_palette: Option<palette::Open>,
     about: bool,
+    maximized: bool,
     /// The tab whose unsaved changes are being asked about.
     closing: Option<usize>,
     find: Option<findbar::State>,
@@ -58,6 +59,9 @@ pub enum Message {
     PaletteRun(usize),
     PaletteClose,
     AboutClose,
+    /// The window changed size: ask whether it is maximized now.
+    Resized,
+    Maximized(bool),
     FindOpen(bool),
     FindQuery(String),
     FindNext,
@@ -106,6 +110,7 @@ impl App {
             variant: config.theme,
             open_palette: None,
             about: false,
+            maximized: false,
             closing: None,
             find: None,
             config,
@@ -188,6 +193,8 @@ impl App {
             Message::PaletteRun(i) => return self.run_palette(i),
             // Esc closes the palette if it is open, and otherwise the find bar.
             Message::AboutClose => self.about = false,
+            Message::Resized => return window::oldest().and_then(window::is_maximized).map(Message::Maximized),
+            Message::Maximized(m) => self.maximized = m,
             Message::PaletteClose => {
                 if self.about {
                     self.about = false;
@@ -526,13 +533,17 @@ impl App {
             _ => None,
         });
         let close = iced::window::close_requests().map(|_| Message::WindowClose);
-        iced::Subscription::batch([keys, close])
+        let resized = iced::window::resize_events().map(|_| Message::Resized);
+        iced::Subscription::batch([keys, close, resized])
     }
 
     pub fn view(&self) -> Element<'_, Message> {
         let p = self.palette;
         let editor = editor::view(&self.tabs[self.active], self.settings, &p);
-        let mut page = column![tabbar::view(&self.tabs, self.active, self.closing, &p), editor];
+        let mut page = column![
+            tabbar::view(&self.tabs, self.active, self.closing, self.maximized, &p),
+            editor
+        ];
         if let Some(find) = &self.find {
             let count = find::matches(&self.tabs[self.active].content.text(), &find.query).len();
             page = page.push(findbar::view(find, count, &p));

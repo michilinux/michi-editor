@@ -1,3 +1,4 @@
+use iced::widget::svg::{self, Svg};
 use iced::widget::{Space, button, column, container, mouse_area, row, stack, text};
 use iced::{Alignment, Element, Length, border};
 
@@ -9,7 +10,13 @@ pub const HEIGHT: f32 = 32.0;
 /// The tab strip without the 1px line under it.
 const BODY: f32 = HEIGHT - 1.0;
 
-pub fn view<'a>(tabs: &'a [Buffer], active: usize, closing: Option<usize>, p: &Palette) -> Element<'a, Message> {
+pub fn view<'a>(
+    tabs: &'a [Buffer],
+    active: usize,
+    closing: Option<usize>,
+    maximized: bool,
+    p: &Palette,
+) -> Element<'a, Message> {
     let p = *p;
     let mut bar = row![].align_y(Alignment::Center).height(BODY);
     for (i, buffer) in tabs.iter().enumerate() {
@@ -70,9 +77,17 @@ pub fn view<'a>(tabs: &'a [Buffer], active: usize, closing: Option<usize>, p: &P
         .style(move |_, status| flat(&p, status));
     let controls = row![
         rule(&p),
-        control("–", Message::WindowMinimize, &p),
-        control("□", Message::WindowMaximize, &p),
-        control("×", Message::WindowClose, &p),
+        control(
+            include_bytes!("../../assets/window/michi-minimizar-negra.svg"),
+            Message::WindowMinimize,
+            &p
+        ),
+        control(maximize_icon(maximized), Message::WindowMaximize, &p),
+        control(
+            include_bytes!("../../assets/window/michi-cerrar-negra.svg"),
+            Message::WindowClose,
+            &p
+        ),
     ];
     let strip = container(
         row![
@@ -123,13 +138,29 @@ fn ask<'a>(label: &'a str, message: Message, p: &Palette) -> Element<'a, Message
         .into()
 }
 
-fn control<'a>(glyph: &'a str, message: Message, p: &Palette) -> Element<'a, Message> {
+fn maximize_icon(maximized: bool) -> &'static [u8] {
+    if maximized {
+        include_bytes!("../../assets/window/michi-restaurar-negra.svg")
+    } else {
+        include_bytes!("../../assets/window/michi-maximizar-negra.svg")
+    }
+}
+
+fn control<'a>(icon: &'static [u8], message: Message, p: &Palette) -> Element<'a, Message> {
     let p = *p;
-    button(container(text(glyph).size(14).color(p.fg)).center(BODY))
-        .padding(0)
-        .on_press(message)
-        .style(move |_, status| flat(&p, status))
-        .into()
+    button(
+        container(
+            Svg::new(svg::Handle::from_memory(icon))
+                .width(16)
+                .height(16)
+                .style(move |_, _| svg::Style { color: Some(p.fg) }),
+        )
+        .center(BODY),
+    )
+    .padding(0)
+    .on_press(message)
+    .style(move |_, status| flat(&p, status))
+    .into()
 }
 
 fn flat(p: &Palette, status: button::Status) -> button::Style {

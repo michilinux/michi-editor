@@ -1,3 +1,4 @@
+use iced::widget::svg::{self, Svg};
 use iced::widget::{Space, button, column, container, mouse_area, opaque, stack, text};
 use iced::{Element, Length};
 
@@ -30,6 +31,11 @@ pub fn view<'a>(p: &Palette) -> Element<'a, Message> {
         });
     let panel = container(
         column![
+            Svg::new(svg::Handle::from_memory(
+                include_bytes!("../../assets/logo.svg").as_slice()
+            ))
+            .width(64)
+            .height(64),
             text("michi-editor").size(20).color(p.accent_text),
             text(concat!("Versión ", env!("CARGO_PKG_VERSION")))
                 .size(12)
