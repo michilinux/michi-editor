@@ -217,6 +217,8 @@ fn keys(key: &Key, modifiers: Modifiers, text: Option<&str>, page: isize) -> Key
             "c" => Keys::Copy,
             "x" => Keys::Cut,
             "v" => Keys::Paste,
+            "z" => one(if select { Action::Redo } else { Action::Undo }),
+            "y" => one(Action::Redo),
             _ => Keys::Ignore,
         },
         _ if modifiers.command() || modifiers.alt() => Keys::Ignore,
@@ -597,7 +599,24 @@ mod tests {
         assert_eq!(press(Key::Character("c".into()), ctrl, Some("c")), Keys::Copy);
         assert_eq!(press(Key::Character("x".into()), ctrl, Some("x")), Keys::Cut);
         assert_eq!(press(Key::Character("v".into()), ctrl, Some("v")), Keys::Paste);
-        assert_eq!(press(Key::Character("z".into()), ctrl, Some("z")), Keys::Ignore);
+        assert_eq!(press(Key::Character("q".into()), ctrl, Some("q")), Keys::Ignore);
+    }
+
+    #[test]
+    fn undo_and_redo_shortcuts() {
+        let z = || Key::Character("z".into());
+        assert_eq!(
+            press(z(), Modifiers::CTRL, Some("z")),
+            Keys::Actions(vec![Action::Undo])
+        );
+        assert_eq!(
+            press(z(), Modifiers::CTRL | Modifiers::SHIFT, Some("Z")),
+            Keys::Actions(vec![Action::Redo])
+        );
+        assert_eq!(
+            press(Key::Character("y".into()), Modifiers::CTRL, Some("y")),
+            Keys::Actions(vec![Action::Redo])
+        );
     }
 
     #[test]
