@@ -10,6 +10,7 @@ use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::document::{Document, Position};
+use super::width;
 
 /// Lines per block.
 pub const STRIDE: usize = 256;
@@ -60,19 +61,31 @@ fn breaks_ascii(line: &[u8], cols: usize) -> Vec<usize> {
     out
 }
 
-/// The same cuts as `breaks_ascii` for any text, by grapheme clusters.
+/// The same cuts as `breaks_ascii` for any text: by grapheme clusters, each as many columns wide as
+/// `width::grapheme` says. A cluster that does not fit in what is left of a row moves to the next.
 fn breaks_graphemes(line: &str, cols: usize) -> Vec<usize> {
     let cols = cols.max(1);
     let g: Vec<(usize, &str)> = line.grapheme_indices(true).collect();
     let mut out = Vec::new();
     let mut start = 0;
-    while g.len() - start > cols {
-        let mut cut = start + cols;
+    loop {
+        // how far the row can reach: always at least one cluster, so a wide one in a narrow view
+        // still moves forward
+        let mut end = start;
+        let mut used = 0;
+        while end < g.len() && (end == start || used + width::grapheme(g[end].1) <= cols) {
+            used += width::grapheme(g[end].1);
+            end += 1;
+        }
+        if end >= g.len() {
+            break;
+        }
+        let mut cut = end;
         if is_space(g[cut].1) {
             while cut < g.len() && is_space(g[cut].1) {
                 cut += 1;
             }
-        } else if let Some(i) = (start + 1..=start + cols).rev().find(|&i| is_space(g[i - 1].1)) {
+        } else if let Some(i) = (start + 1..=end).rev().find(|&i| is_space(g[i - 1].1)) {
             cut = i;
         }
         if cut >= g.len() {
@@ -565,5 +578,39 @@ mod tests {
             "{:?}",
             started.elapsed()
         );
+    }
+
+    #[test]
+    fn wide_characters_count_two_columns_when_filling_a_row() {
+        // 8 columns hold four wide characters
+        assert_eq!(rows("日本語日本語", 8), ["日本語日", "本語"]);
+        assert_eq!(rows("日本語", 8), ["日本語"], "six columns fit");
+    }
+
+    #[test]
+    fn a_wide_character_that_does_not_fit_moves_whole_to_the_next_row() {
+        // "ab" leaves one column of three: the wide 日 goes down instead of being cut
+        assert_eq!(rows("ab日本", 3), ["ab", "日", "本"]);
+    }
+
+    #[test]
+    fn a_wide_character_alone_wider_than_the_row_still_gets_a_row_of_its_own() {
+        assert_eq!(rows("日日", 1), ["日", "日"]);
+    }
+
+    #[test]
+    fn mixed_text_breaks_at_spaces_by_columns() {
+        assert_eq!(rows("日本 語語 ab", 6), ["日本 ", "語語 ", "ab"]);
+        assert_eq!(rows("日本 語語語 ab", 6), ["日本 ", "語語語 ", "ab"]);
+    }
+
+    #[test]
+    fn no_row_is_wider_than_the_width_except_for_hanging_spaces_in_any_script() {
+        let line = "ñandú 日本語のテキスト and \u{1F980} crab 한국어 e\u{301}e\u{301} más texto aquí";
+        for cols in 2..30 {
+            for row in rows(line, cols) {
+                assert!(width::columns(row.trim_end()) <= cols, "cols {cols}: {row:?}");
+            }
+        }
     }
 }
