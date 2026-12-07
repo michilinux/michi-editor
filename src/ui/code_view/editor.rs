@@ -7,6 +7,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::document::{Document, Position};
 use super::history::{Caret, Edit, History, Kind as StepKind, end_of};
+use super::wrap::breaks;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Motion {
@@ -49,6 +50,9 @@ pub enum Action {
     },
     /// The input method confirmed `text`: it goes into the document like typed text.
     Commit(String),
+    /// The number of columns a visual row holds, or `None` when lines do not wrap. The widget says it
+    /// whenever the width of the view changes; it is not an edit and ends nothing in progress.
+    Wrap(Option<usize>),
     /// A mouse press: moves the cursor, or with `extend` the selection's far end.
     Click {
         at: Position,
@@ -73,6 +77,7 @@ pub struct Editor {
     /// The column (in characters) vertical moves aim for, so a short line does not shrink it.
     want: Option<usize>,
     history: History,
+    wrap: Option<usize>,
     preedit: Option<Preedit>,
     /// The edits the action being performed has made so far; they become one undo step.
     pending: Vec<Edit>,
@@ -86,6 +91,7 @@ impl Editor {
             anchor: None,
             want: None,
             history: History::default(),
+            wrap: None,
             preedit: None,
             pending: Vec::new(),
         }
@@ -125,6 +131,10 @@ impl Editor {
     }
 
     pub fn perform(&mut self, action: Action) {
+        if let Action::Wrap(cols) = action {
+            self.wrap = cols;
+            return;
+        }
         let before = Caret {
             cursor: self.cursor,
             anchor: self.anchor,
@@ -175,7 +185,7 @@ impl Editor {
             Action::Delete => self.erase(|e| e.after(e.cursor)),
             Action::BackspaceWord => self.erase(|e| e.word_before(e.cursor)),
             Action::DeleteWord => self.erase(|e| e.word_after(e.cursor)),
-            Action::Undo | Action::Redo => unreachable!("handled above"),
+            Action::Undo | Action::Redo | Action::Wrap(_) => unreachable!("handled above"),
             Action::Preedit { text, cursor } => {
                 self.preedit = (!text.is_empty()).then_some(Preedit { text, cursor });
             }
@@ -270,8 +280,8 @@ impl Editor {
                 Motion::Right => self.after(self.cursor),
                 Motion::WordLeft => self.word_before(self.cursor),
                 Motion::WordRight => self.word_after(self.cursor),
-                Motion::LineStart => Position::new(self.cursor.line, 0),
-                Motion::LineEnd => Position::new(self.cursor.line, self.line(self.cursor.line).len()),
+                Motion::LineStart => Position::new(self.cursor.line, self.visual_row(self.cursor).1.start),
+                Motion::LineEnd => Position::new(self.cursor.line, self.row_end(self.cursor)),
                 Motion::DocStart => Position::default(),
                 Motion::DocEnd => self.doc.end(),
                 Motion::Up | Motion::Down | Motion::Lines(_) => unreachable!(),
@@ -291,18 +301,76 @@ impl Editor {
             Motion::Lines(n) => n,
             _ => 0,
         };
-        let target = self.cursor.line as isize + delta;
         // Past either end of the document, the cursor goes to the end of that line.
-        if target < 0 {
-            return Position::default();
+        let (mut line, mut sub) = (self.cursor.line, self.visual_row(self.cursor).0);
+        if self.wrap.is_none() {
+            let target = self.cursor.line as isize + delta;
+            if target < 0 {
+                return Position::default();
+            }
+            if target as usize > last {
+                return self.doc.end();
+            }
+            line = target as usize;
+        } else {
+            // one visual row at a time: only the line it is in and its neighbour are ever looked at
+            for _ in 0..delta.unsigned_abs() {
+                if delta > 0 {
+                    if sub < self.breaks_of(line).len() {
+                        sub += 1;
+                    } else if line < last {
+                        (line, sub) = (line + 1, 0);
+                    } else {
+                        return self.doc.end();
+                    }
+                } else if sub > 0 {
+                    sub -= 1;
+                } else if line > 0 {
+                    line -= 1;
+                    sub = self.breaks_of(line).len();
+                } else {
+                    return Position::default();
+                }
+            }
         }
-        if target as usize > last {
-            return self.doc.end();
-        }
-        let line = target as usize;
         let text = self.line(line);
-        let col = text.grapheme_indices(true).nth(want).map_or(text.len(), |(i, _)| i);
-        Position::new(line, col)
+        let cuts = self.breaks_of(line);
+        let start = if sub == 0 { 0 } else { cuts[sub - 1] };
+        let end = cuts.get(sub).copied().unwrap_or(text.len());
+        let row = &text[start..end];
+        // a row that wraps on has no place of its own at its end: that one is the next row's start
+        let room = row.graphemes(true).count();
+        let room = if sub < cuts.len() { room.saturating_sub(1) } else { room };
+        let col = row
+            .grapheme_indices(true)
+            .nth(want.min(room))
+            .map_or(row.len(), |(i, _)| i);
+        Position::new(line, start + col)
+    }
+
+    /// Where the rows of a line after the first begin; empty if it does not wrap.
+    fn breaks_of(&self, line: usize) -> Vec<usize> {
+        self.wrap.map_or_else(Vec::new, |cols| breaks(self.line(line), cols))
+    }
+
+    /// The visual row `at` is in: its number inside the line and the bytes it shows. A position at a
+    /// break belongs to the row that starts there.
+    fn visual_row(&self, at: Position) -> (usize, Range<usize>) {
+        let cuts = self.breaks_of(at.line);
+        let sub = cuts.iter().filter(|&&b| b <= at.col).count();
+        let start = if sub == 0 { 0 } else { cuts[sub - 1] };
+        (sub, start..cuts.get(sub).copied().unwrap_or(self.line(at.line).len()))
+    }
+
+    /// Where End goes: the end of the line on its last row; on one that wraps on, just before its
+    /// last character (the space that hangs there), because the row's own end is the next row's start.
+    fn row_end(&self, at: Position) -> usize {
+        let (sub, row) = self.visual_row(at);
+        if sub == self.breaks_of(at.line).len() {
+            return row.end;
+        }
+        let last = self.line(at.line)[row.clone()].graphemes(true).next_back();
+        last.map_or(row.start, |g| (row.end - g.len()).max(row.start))
     }
 
     fn line(&self, index: usize) -> &str {
@@ -310,7 +378,8 @@ impl Editor {
     }
 
     fn chars_before(&self, at: Position) -> usize {
-        self.line(at.line)[..at.col].graphemes(true).count()
+        let start = self.visual_row(at).1.start;
+        self.line(at.line)[start..at.col].graphemes(true).count()
     }
 
     /// The position one character back (a whole grapheme cluster: a letter with its accents, an emoji
@@ -1169,5 +1238,133 @@ mod tests {
         e.perform(Action::Commit(FAMILY.to_string()));
         mv(&mut e, Motion::Left);
         assert_eq!(cursor(&e), (0, 0));
+    }
+
+    // "aaa bbb ccc ddd" at 7 columns shows as the rows "aaa bbb " and "ccc ddd"
+    const SENTENCE: &str = "aaa bbb ccc ddd";
+
+    fn wrapped(text: &str, cols: usize) -> Editor {
+        let mut e = editor(text);
+        e.perform(Action::Wrap(Some(cols)));
+        e
+    }
+
+    #[test]
+    fn down_and_up_move_between_the_rows_of_a_wrapped_line() {
+        let mut e = wrapped(SENTENCE, 7);
+        at(&mut e, 0, 2);
+        mv(&mut e, Motion::Down);
+        assert_eq!(cursor(&e), (0, 10), "two columns into the second row");
+        mv(&mut e, Motion::Up);
+        assert_eq!(cursor(&e), (0, 2));
+    }
+
+    #[test]
+    fn down_from_the_last_row_of_a_line_enters_the_first_row_of_the_next() {
+        let mut e = wrapped("aaa bbb ccc ddd\nxyz uvw rst", 7);
+        at(&mut e, 0, 10);
+        mv(&mut e, Motion::Down);
+        assert_eq!(cursor(&e), (1, 2), "same column, first row of the next line");
+        mv(&mut e, Motion::Up);
+        assert_eq!(cursor(&e), (0, 10), "and back into the last row of the one above");
+    }
+
+    #[test]
+    fn the_wanted_column_survives_a_short_row() {
+        let mut e = wrapped("aaa bbb ccc ddd\nab\nxyz uvw rst", 7);
+        at(&mut e, 0, 13);
+        mv(&mut e, Motion::Down);
+        assert_eq!(cursor(&e), (1, 2), "the short line ends at 2");
+        mv(&mut e, Motion::Down);
+        assert_eq!(cursor(&e), (2, 5), "five columns in again");
+    }
+
+    #[test]
+    fn a_vertical_move_never_lands_on_the_break_where_the_next_row_starts() {
+        // rows: "aaa bbb " | "ccc " | "dddddd"; the second ends at byte 12, which is the third's start
+        let mut e = wrapped("aaa bbb ccc dddddd", 7);
+        at(&mut e, 0, 18);
+        mv(&mut e, Motion::Up);
+        assert_eq!(cursor(&e), (0, 11), "before the hanging space, still on the row it came up to");
+    }
+
+    #[test]
+    fn up_at_the_top_and_down_at_the_bottom_go_to_the_ends_as_without_wrapping() {
+        let mut e = wrapped(SENTENCE, 7);
+        at(&mut e, 0, 3);
+        mv(&mut e, Motion::Up);
+        assert_eq!(cursor(&e), (0, 0));
+        at(&mut e, 0, 10);
+        mv(&mut e, Motion::Down);
+        assert_eq!(cursor(&e), (0, 15));
+    }
+
+    #[test]
+    fn home_and_end_go_to_the_ends_of_the_visual_row() {
+        let mut e = wrapped(SENTENCE, 7);
+        at(&mut e, 0, 10);
+        mv(&mut e, Motion::LineStart);
+        assert_eq!(cursor(&e), (0, 8));
+        mv(&mut e, Motion::LineEnd);
+        assert_eq!(cursor(&e), (0, 15));
+        at(&mut e, 0, 2);
+        mv(&mut e, Motion::LineEnd);
+        assert_eq!(
+            cursor(&e),
+            (0, 7),
+            "before the space that hangs, so it stays on the row"
+        );
+        mv(&mut e, Motion::LineStart);
+        assert_eq!(cursor(&e), (0, 0));
+    }
+
+    #[test]
+    fn a_page_moves_by_visual_rows() {
+        let mut e = wrapped("aaa bbb ccc ddd\neee fff ggg hhh", 7);
+        at(&mut e, 0, 1);
+        mv(&mut e, Motion::Lines(3));
+        assert_eq!(cursor(&e), (1, 9), "rows: 0.0 -> 0.1 -> 1.0 -> 1.1");
+        mv(&mut e, Motion::Lines(-2));
+        assert_eq!(cursor(&e), (0, 9));
+    }
+
+    #[test]
+    fn shift_with_vertical_moves_selects_across_visual_rows() {
+        let mut e = wrapped(SENTENCE, 7);
+        at(&mut e, 0, 2);
+        select(&mut e, Motion::Down);
+        assert_eq!(e.selected_text().as_deref(), Some("a bbb cc"));
+    }
+
+    #[test]
+    fn without_wrapping_the_motions_are_the_old_ones() {
+        let mut e = editor(SENTENCE);
+        at(&mut e, 0, 2);
+        mv(&mut e, Motion::Down);
+        assert_eq!(cursor(&e), (0, 15));
+        e.perform(Action::Wrap(Some(7)));
+        e.perform(Action::Wrap(None));
+        at(&mut e, 0, 10);
+        mv(&mut e, Motion::LineStart);
+        assert_eq!(cursor(&e), (0, 0));
+    }
+
+    #[test]
+    fn telling_the_editor_the_width_does_not_end_a_run_of_typing() {
+        let mut e = editor("");
+        e.perform(Action::Insert('a'));
+        e.perform(Action::Wrap(Some(40)));
+        e.perform(Action::Insert('b'));
+        assert_eq!(e.undo_steps(), 1);
+        undo(&mut e);
+        assert_eq!(text(&e), "");
+    }
+
+    #[test]
+    fn telling_the_editor_the_width_does_not_cancel_a_composition() {
+        let mut e = editor("");
+        preedit(&mut e, "に");
+        e.perform(Action::Wrap(Some(40)));
+        assert!(e.preedit().is_some());
     }
 }
