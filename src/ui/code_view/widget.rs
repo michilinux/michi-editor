@@ -62,8 +62,24 @@ pub struct Style {
     pub selection: Color,
     pub gutter_text: Color,
     pub gutter_background: Color,
-    /// The colour of each kind of syntax span; text outside any span uses the theme's text colour.
-    pub kind: fn(Kind) -> Color,
+    /// The colour of each kind of syntax span, in the order of `Kind`; text outside any span uses the
+    /// theme's text colour.
+    pub kinds: [Color; 6],
+}
+
+impl Style {
+    fn color(&self, kind: Kind) -> Color {
+        self.kinds[kind as usize]
+    }
+
+    /// Changes when any span colour does, so rows built with the old colours are built again.
+    fn key(&self) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        for c in self.kinds {
+            c.into_rgba8().hash(&mut hasher);
+        }
+        hasher.finish()
+    }
 }
 
 fn digits(n: usize) -> usize {
@@ -110,8 +126,9 @@ fn fingerprint(text: &str) -> u64 {
 /// Identifies a row by its text and its colours. The spans come from the text and the state the line
 /// starts in, so a line that did not change but whose colours did (a fence opened above it) is a
 /// different row and gets built again.
-fn row_fingerprint(text: &str, spans: &[(Range<usize>, Kind)]) -> u64 {
+fn row_fingerprint(text: &str, spans: &[(Range<usize>, Kind)], colors: u64) -> u64 {
     let mut hasher = DefaultHasher::new();
+    colors.hash(&mut hasher);
     text.hash(&mut hasher);
     spans.hash(&mut hasher);
     hasher.finish()
@@ -292,7 +309,7 @@ impl<'a, Message> CodeView<'a, Message> {
             .map(|(range, kind)| {
                 let span = Span::new(&line[range]);
                 match kind {
-                    Some(kind) => span.color((self.style.kind)(kind)),
+                    Some(kind) => span.color(self.style.color(kind)),
                     None => span,
                 }
             })
@@ -662,7 +679,7 @@ where
                 let spans = colours
                     .get(row.line - top.line)
                     .map_or_else(Vec::new, |c| slice_spans(&c.spans, row.range.clone()));
-                cache.get_or_create(row.vrow, row_fingerprint(text, &spans), || {
+                cache.get_or_create(row.vrow, row_fingerprint(text, &spans, self.style.key()), || {
                     self.paragraph(text, column, &spans)
                 });
             }
@@ -1075,5 +1092,30 @@ mod tests {
             press(Key::Character("q".into()), Modifiers::ALT, Some("q")),
             Keys::Ignore
         );
+    }
+
+    #[test]
+    fn a_row_is_built_again_when_the_colours_change() {
+        let spans = [(0..1, Kind::Key)];
+        let dark = Style {
+            cursor: Color::BLACK,
+            selection: Color::BLACK,
+            gutter_text: Color::BLACK,
+            gutter_background: Color::BLACK,
+            kinds: [Color::WHITE; 6],
+        };
+        let light = Style {
+            kinds: [Color::BLACK; 6],
+            ..dark
+        };
+        assert_ne!(
+            row_fingerprint("a", &spans, dark.key()),
+            row_fingerprint("a", &spans, light.key())
+        );
+        assert_eq!(
+            row_fingerprint("a", &spans, dark.key()),
+            row_fingerprint("a", &spans, dark.key())
+        );
+        assert_eq!(dark.color(Kind::Punct), Color::WHITE);
     }
 }

@@ -105,16 +105,16 @@ fn id() -> Id {
     Id::new("code-view")
 }
 
-/// Carbonfox dark, as the real editor's `Palette::kind_color` maps it.
-fn kind(kind: syntax::Kind) -> Color {
-    use syntax::Kind::*;
-    match kind {
-        Comment | Punct => Color::from_rgb8(0xDF, 0xDF, 0xE0),
-        String => Color::from_rgb8(0x25, 0xBE, 0x6A),
-        Number => Color::from_rgb8(0x78, 0xA9, 0xFF),
-        Key => Color::from_rgb8(0xFF, 0x9F, 0x43),
-        Heading => Color::from_rgb8(0x3D, 0xDB, 0xD9),
-    }
+/// Carbonfox dark, as the real editor's `Palette::kind_color` maps it, in the order of `Kind`.
+fn kinds() -> [Color; 6] {
+    let (dim, string, number, key, heading) = (
+        Color::from_rgb8(0xDF, 0xDF, 0xE0),
+        Color::from_rgb8(0x25, 0xBE, 0x6A),
+        Color::from_rgb8(0x78, 0xA9, 0xFF),
+        Color::from_rgb8(0xFF, 0x9F, 0x43),
+        Color::from_rgb8(0x3D, 0xDB, 0xD9),
+    );
+    [dim, string, number, key, heading, dim]
 }
 
 impl App {
@@ -128,7 +128,7 @@ impl App {
             selection: Color::from_rgb8(0x52, 0x52, 0x53),
             gutter_text: Color::from_rgb8(0x52, 0x52, 0x53),
             gutter_background: Color::from_rgb8(0x28, 0x28, 0x28),
-            kind,
+            kinds: kinds(),
         };
         let view = CodeView::new(
             &self.editor,
