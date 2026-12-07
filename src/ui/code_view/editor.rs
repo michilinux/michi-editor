@@ -1,9 +1,11 @@
 //! The document plus a cursor and a selection, and the editing actions on them. No iced in here: the
 //! widget turns key presses and mouse events into `Action`s, the application applies them.
 
-use super::document::{Document, Position};
+use std::ops::Range;
+
 use unicode_segmentation::UnicodeSegmentation;
 
+use super::document::{Document, Position};
 use super::history::{Caret, Edit, History, Kind as StepKind, end_of};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +41,14 @@ pub enum Action {
     SelectAll,
     Undo,
     Redo,
+    /// The input method is composing `text` at the cursor. It is not in the document yet; `cursor` is
+    /// the input method's own cursor inside it, in bytes. Empty text cancels the composition.
+    Preedit {
+        text: String,
+        cursor: Option<Range<usize>>,
+    },
+    /// The input method confirmed `text`: it goes into the document like typed text.
+    Commit(String),
     /// A mouse press: moves the cursor, or with `extend` the selection's far end.
     Click {
         at: Position,
@@ -46,6 +56,13 @@ pub enum Action {
     },
     /// The mouse moving with the button held: extends the selection from where the press was.
     Drag(Position),
+}
+
+/// Text an input method is composing and has not confirmed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Preedit {
+    pub text: String,
+    pub cursor: Option<Range<usize>>,
 }
 
 #[derive(Debug, Clone)]
@@ -56,6 +73,7 @@ pub struct Editor {
     /// The column (in characters) vertical moves aim for, so a short line does not shrink it.
     want: Option<usize>,
     history: History,
+    preedit: Option<Preedit>,
     /// The edits the action being performed has made so far; they become one undo step.
     pending: Vec<Edit>,
 }
@@ -68,6 +86,7 @@ impl Editor {
             anchor: None,
             want: None,
             history: History::default(),
+            preedit: None,
             pending: Vec::new(),
         }
     }
@@ -91,6 +110,11 @@ impl Editor {
         Some(self.doc.slice(a, b))
     }
 
+    /// What is being composed, shown at the cursor but not part of the document.
+    pub fn preedit(&self) -> Option<&Preedit> {
+        self.preedit.as_ref()
+    }
+
     pub fn undo_steps(&self) -> usize {
         self.history.steps()
     }
@@ -107,7 +131,7 @@ impl Editor {
         };
         let selecting = self.selection().is_some();
         let kind = match &action {
-            Action::Insert(_) => StepKind::Typing,
+            Action::Insert(_) | Action::Commit(_) => StepKind::Typing,
             Action::Backspace if !selecting => StepKind::Backspacing,
             Action::Delete if !selecting => StepKind::Deleting,
             _ => StepKind::Other,
@@ -115,6 +139,7 @@ impl Editor {
         let is_edit = matches!(
             action,
             Action::Insert(_)
+                | Action::Commit(_)
                 | Action::Paste(_)
                 | Action::Enter
                 | Action::Backspace
@@ -122,6 +147,10 @@ impl Editor {
                 | Action::BackspaceWord
                 | Action::DeleteWord
         );
+        if !matches!(action, Action::Preedit { .. } | Action::Commit(_)) {
+            // moving, clicking, undoing: whatever was being composed is abandoned
+            self.preedit = None;
+        }
         self.apply(action);
         if !self.pending.is_empty() {
             let edits = std::mem::take(&mut self.pending);
@@ -147,6 +176,15 @@ impl Editor {
             Action::BackspaceWord => self.erase(|e| e.word_before(e.cursor)),
             Action::DeleteWord => self.erase(|e| e.word_after(e.cursor)),
             Action::Undo | Action::Redo => unreachable!("handled above"),
+            Action::Preedit { text, cursor } => {
+                self.preedit = (!text.is_empty()).then_some(Preedit { text, cursor });
+            }
+            Action::Commit(text) => {
+                self.preedit = None;
+                if !text.is_empty() {
+                    self.replace_selection_with(&text);
+                }
+            }
             Action::SelectAll => {
                 self.anchor = Some(Position::default());
                 self.cursor = self.doc.end();
@@ -1025,5 +1063,111 @@ mod tests {
         at(&mut e, 0, 2 * E_ACUTE.len());
         mv(&mut e, Motion::Down);
         assert_eq!(cursor(&e), (1, 2), "two characters in, not four scalars");
+    }
+
+    fn preedit(e: &mut Editor, text: &str) {
+        e.perform(Action::Preedit {
+            text: text.to_string(),
+            cursor: None,
+        });
+    }
+
+    #[test]
+    fn composing_text_does_not_change_the_document_the_cursor_or_the_selection() {
+        let mut e = editor("hello world");
+        select(&mut e, Motion::WordRight);
+        let before = (text(&e), cursor(&e), e.selection());
+        preedit(&mut e, "に");
+        preedit(&mut e, "にほ");
+        assert_eq!((text(&e), cursor(&e), e.selection()), before);
+        assert_eq!(e.preedit().map(|p| p.text.as_str()), Some("にほ"));
+        assert_eq!(e.undo_steps(), 0, "nothing to undo until it is confirmed");
+    }
+
+    #[test]
+    fn committing_inserts_the_text_and_ends_the_composition() {
+        let mut e = editor("ab");
+        at(&mut e, 0, 1);
+        preedit(&mut e, "にほんご");
+        e.perform(Action::Commit("日本語".to_string()));
+        assert_eq!(text(&e), "a日本語b");
+        assert_eq!(cursor(&e), (0, 1 + "日本語".len()));
+        assert_eq!(e.preedit(), None);
+    }
+
+    #[test]
+    fn an_empty_preedit_cancels_the_composition() {
+        let mut e = editor("ab");
+        preedit(&mut e, "に");
+        preedit(&mut e, "");
+        assert_eq!(e.preedit(), None);
+        assert_eq!(text(&e), "ab");
+    }
+
+    #[test]
+    fn moving_or_clicking_cancels_the_composition() {
+        let mut e = editor("ab\ncd");
+        preedit(&mut e, "に");
+        mv(&mut e, Motion::Right);
+        assert_eq!(e.preedit(), None);
+        preedit(&mut e, "に");
+        at(&mut e, 1, 0);
+        assert_eq!(e.preedit(), None);
+    }
+
+    #[test]
+    fn a_confirmed_composition_is_one_undo_step() {
+        let mut e = editor("");
+        preedit(&mut e, "こんにちは");
+        e.perform(Action::Commit("こんにちは".to_string()));
+        assert_eq!(e.undo_steps(), 1);
+        undo(&mut e);
+        assert_eq!(text(&e), "");
+        assert_eq!(cursor(&e), (0, 0));
+        redo(&mut e);
+        assert_eq!(text(&e), "こんにちは");
+    }
+
+    #[test]
+    fn committing_over_a_selection_replaces_it_in_one_step_and_undo_brings_it_back() {
+        let mut e = editor("hello world");
+        select(&mut e, Motion::WordRight);
+        preedit(&mut e, "にほん");
+        e.perform(Action::Commit("日本".to_string()));
+        assert_eq!(text(&e), "日本 world");
+        undo(&mut e);
+        assert_eq!(text(&e), "hello world");
+        assert_eq!(e.selected_text().as_deref(), Some("hello"));
+    }
+
+    #[test]
+    fn each_confirmed_composition_is_its_own_undo_step() {
+        // A real input method sends the next composition's preedit between two commits.
+        let mut e = editor("");
+        preedit(&mut e, "きょう");
+        e.perform(Action::Commit("今日".to_string()));
+        preedit(&mut e, "は");
+        e.perform(Action::Commit("は".to_string()));
+        assert_eq!(text(&e), "今日は");
+        undo(&mut e);
+        assert_eq!(text(&e), "今日");
+        undo(&mut e);
+        assert_eq!(text(&e), "");
+    }
+
+    #[test]
+    fn committing_nothing_changes_nothing() {
+        let mut e = editor("ab");
+        e.perform(Action::Commit(String::new()));
+        assert_eq!(text(&e), "ab");
+        assert_eq!(e.undo_steps(), 0);
+    }
+
+    #[test]
+    fn a_committed_emoji_sequence_is_one_character_to_the_cursor() {
+        let mut e = editor("");
+        e.perform(Action::Commit(FAMILY.to_string()));
+        mv(&mut e, Motion::Left);
+        assert_eq!(cursor(&e), (0, 0));
     }
 }
