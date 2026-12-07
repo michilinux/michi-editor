@@ -2,6 +2,7 @@
 //! widget turns key presses and mouse events into `Action`s, the application applies them.
 
 use super::document::{Document, Position};
+use super::history::{Caret, Edit, History, Kind as StepKind, end_of};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Motion {
@@ -34,6 +35,8 @@ pub enum Action {
     BackspaceWord,
     DeleteWord,
     SelectAll,
+    Undo,
+    Redo,
     /// A mouse press: moves the cursor, or with `extend` the selection's far end.
     Click {
         at: Position,
@@ -50,6 +53,9 @@ pub struct Editor {
     anchor: Option<Position>,
     /// The column (in characters) vertical moves aim for, so a short line does not shrink it.
     want: Option<usize>,
+    history: History,
+    /// The edits the action being performed has made so far; they become one undo step.
+    pending: Vec<Edit>,
 }
 
 impl Editor {
@@ -59,6 +65,8 @@ impl Editor {
             cursor: Position::default(),
             anchor: None,
             want: None,
+            history: History::default(),
+            pending: Vec::new(),
         }
     }
 
@@ -81,7 +89,52 @@ impl Editor {
         Some(self.doc.slice(a, b))
     }
 
+    pub fn undo_steps(&self) -> usize {
+        self.history.steps()
+    }
+
+    /// Bytes of removed and inserted text the history holds: what undoing costs in memory.
+    pub fn history_bytes(&self) -> usize {
+        self.history.bytes()
+    }
+
     pub fn perform(&mut self, action: Action) {
+        let before = Caret {
+            cursor: self.cursor,
+            anchor: self.anchor,
+        };
+        let selecting = self.selection().is_some();
+        let kind = match &action {
+            Action::Insert(_) => StepKind::Typing,
+            Action::Backspace if !selecting => StepKind::Backspacing,
+            Action::Delete if !selecting => StepKind::Deleting,
+            _ => StepKind::Other,
+        };
+        let is_edit = matches!(
+            action,
+            Action::Insert(_)
+                | Action::Paste(_)
+                | Action::Enter
+                | Action::Backspace
+                | Action::Delete
+                | Action::BackspaceWord
+                | Action::DeleteWord
+        );
+        self.apply(action);
+        if !self.pending.is_empty() {
+            let edits = std::mem::take(&mut self.pending);
+            self.history.record(edits, kind, before, self.cursor);
+        } else if !is_edit {
+            self.history.close();
+        }
+    }
+
+    fn apply(&mut self, action: Action) {
+        match action {
+            Action::Undo => return self.undo(),
+            Action::Redo => return self.redo(),
+            _ => {}
+        }
         match action {
             Action::Move { motion, select } => self.move_by(motion, select),
             Action::Insert(c) => self.replace_selection_with(c.encode_utf8(&mut [0; 4])),
@@ -91,6 +144,7 @@ impl Editor {
             Action::Delete => self.erase(|e| e.after(e.cursor)),
             Action::BackspaceWord => self.erase(|e| e.word_before(e.cursor)),
             Action::DeleteWord => self.erase(|e| e.word_after(e.cursor)),
+            Action::Undo | Action::Redo => unreachable!("handled above"),
             Action::SelectAll => {
                 self.anchor = Some(Position::default());
                 self.cursor = self.doc.end();
@@ -112,6 +166,51 @@ impl Editor {
                 self.want = None;
             }
         }
+    }
+
+    fn undo(&mut self) {
+        let Some(step) = self.history.undo() else { return };
+        for edit in step.edits.iter().rev() {
+            self.apply_edit(&edit.reversed());
+        }
+        self.cursor = step.before.cursor;
+        self.anchor = step.before.anchor;
+        self.want = None;
+    }
+
+    fn redo(&mut self) {
+        let Some(step) = self.history.redo() else { return };
+        for edit in &step.edits {
+            self.apply_edit(edit);
+        }
+        self.cursor = step.after;
+        self.anchor = None;
+        self.want = None;
+    }
+
+    /// Replaces `edit.removed` with `edit.inserted` at `edit.at`: all of an undo, however big the
+    /// document, touches only those lines.
+    fn apply_edit(&mut self, edit: &Edit) {
+        self.doc.delete_range(edit.at, end_of(edit.at, &edit.removed));
+        self.doc.insert_str(edit.at, &edit.inserted);
+    }
+
+    /// Replaces the text from `start` to `end` with `insert`, noting the edit for the undo step.
+    /// Returns where the inserted text ends.
+    fn splice(&mut self, start: Position, end: Position, insert: &str) -> Position {
+        let start = self.doc.clamp(start);
+        let removed = self.doc.slice(start, end);
+        let inserted = insert.replace('\r', "");
+        self.doc.delete_range(start, end);
+        let at = self.doc.insert_str(start, &inserted);
+        if !removed.is_empty() || !inserted.is_empty() {
+            self.pending.push(Edit {
+                at: start,
+                removed,
+                inserted,
+            });
+        }
+        at
     }
 
     fn move_by(&mut self, motion: Motion, select: bool) {
@@ -264,12 +363,9 @@ impl Editor {
     }
 
     fn replace_selection_with(&mut self, text: &str) {
-        if let Some((start, end)) = self.selection() {
-            self.doc.delete_range(start, end);
-            self.cursor = start;
-        }
+        let (start, end) = self.selection().unwrap_or((self.cursor, self.cursor));
         self.anchor = None;
-        self.cursor = self.doc.insert_str(self.cursor, text);
+        self.cursor = self.splice(start, end, text);
         self.want = None;
     }
 
@@ -282,8 +378,8 @@ impl Editor {
                 (other.min(self.cursor), other.max(self.cursor))
             }
         };
-        self.doc.delete_range(start, end);
-        self.cursor = start;
+        self.splice(start, end, "");
+        self.cursor = self.doc.clamp(start);
         self.anchor = None;
         self.want = None;
     }
@@ -641,5 +737,234 @@ mod tests {
         e.perform(Action::Backspace);
         assert_eq!(text(&e), "");
         assert_eq!(cursor(&e), (0, 0));
+    }
+
+    fn undo(e: &mut Editor) {
+        e.perform(Action::Undo);
+    }
+
+    fn redo(e: &mut Editor) {
+        e.perform(Action::Redo);
+    }
+
+    fn type_str(e: &mut Editor, s: &str) {
+        for c in s.chars() {
+            e.perform(Action::Insert(c));
+        }
+    }
+
+    #[test]
+    fn undo_reverts_an_insertion_and_redo_applies_it_again() {
+        let mut e = editor("ac");
+        at(&mut e, 0, 1);
+        e.perform(Action::Insert('b'));
+        undo(&mut e);
+        assert_eq!(text(&e), "ac");
+        assert_eq!(cursor(&e), (0, 1), "the cursor goes back to where it was");
+        redo(&mut e);
+        assert_eq!(text(&e), "abc");
+        assert_eq!(cursor(&e), (0, 2));
+    }
+
+    #[test]
+    fn undo_and_redo_with_nothing_to_do_change_nothing() {
+        let mut e = editor("abc");
+        undo(&mut e);
+        redo(&mut e);
+        assert_eq!(text(&e), "abc");
+        assert_eq!(cursor(&e), (0, 0));
+    }
+
+    #[test]
+    fn consecutive_typing_is_one_undo_step() {
+        let mut e = editor("");
+        type_str(&mut e, "hello");
+        undo(&mut e);
+        assert_eq!(text(&e), "");
+        redo(&mut e);
+        assert_eq!(text(&e), "hello");
+        assert_eq!(cursor(&e), (0, 5));
+    }
+
+    #[test]
+    fn moving_the_cursor_ends_the_typing_group() {
+        let mut e = editor("");
+        type_str(&mut e, "ab");
+        mv(&mut e, Motion::Left);
+        mv(&mut e, Motion::Right);
+        type_str(&mut e, "cd");
+        undo(&mut e);
+        assert_eq!(text(&e), "ab");
+        undo(&mut e);
+        assert_eq!(text(&e), "");
+    }
+
+    #[test]
+    fn clicking_elsewhere_ends_the_typing_group() {
+        let mut e = editor("x\ny");
+        type_str(&mut e, "ab");
+        at(&mut e, 1, 1);
+        type_str(&mut e, "cd");
+        undo(&mut e);
+        assert_eq!(text(&e), "abx\ny");
+        undo(&mut e);
+        assert_eq!(text(&e), "x\ny");
+    }
+
+    #[test]
+    fn enter_is_its_own_step() {
+        let mut e = editor("");
+        type_str(&mut e, "ab");
+        e.perform(Action::Enter);
+        type_str(&mut e, "cd");
+        undo(&mut e);
+        assert_eq!(text(&e), "ab\n");
+        undo(&mut e);
+        assert_eq!(text(&e), "ab");
+        undo(&mut e);
+        assert_eq!(text(&e), "");
+    }
+
+    #[test]
+    fn a_run_of_backspaces_is_one_step() {
+        let mut e = editor("hello");
+        mv(&mut e, Motion::DocEnd);
+        for _ in 0..3 {
+            e.perform(Action::Backspace);
+        }
+        assert_eq!(text(&e), "he");
+        undo(&mut e);
+        assert_eq!(text(&e), "hello");
+        assert_eq!(cursor(&e), (0, 5));
+        redo(&mut e);
+        assert_eq!(text(&e), "he");
+    }
+
+    #[test]
+    fn a_run_of_deletes_is_one_step() {
+        let mut e = editor("hello");
+        for _ in 0..3 {
+            e.perform(Action::Delete);
+        }
+        assert_eq!(text(&e), "lo");
+        undo(&mut e);
+        assert_eq!(text(&e), "hello");
+        assert_eq!(cursor(&e), (0, 0));
+    }
+
+    #[test]
+    fn backspacing_and_typing_are_separate_steps() {
+        let mut e = editor("ab");
+        mv(&mut e, Motion::DocEnd);
+        e.perform(Action::Backspace);
+        e.perform(Action::Insert('c'));
+        undo(&mut e);
+        assert_eq!(text(&e), "a");
+        undo(&mut e);
+        assert_eq!(text(&e), "ab");
+    }
+
+    #[test]
+    fn undoing_a_backspace_at_a_line_start_restores_the_line_break() {
+        let mut e = editor("ab\ncd");
+        at(&mut e, 1, 0);
+        e.perform(Action::Backspace);
+        assert_eq!(text(&e), "abcd");
+        undo(&mut e);
+        assert_eq!(text(&e), "ab\ncd");
+        assert_eq!(cursor(&e), (1, 0));
+    }
+
+    #[test]
+    fn a_paste_with_lines_is_one_step() {
+        let mut e = editor("start end");
+        at(&mut e, 0, 6);
+        e.perform(Action::Paste("one\ntwo\nthree ".to_string()));
+        undo(&mut e);
+        assert_eq!(text(&e), "start end");
+        assert_eq!(cursor(&e), (0, 6));
+        redo(&mut e);
+        assert_eq!(text(&e), "start one\ntwo\nthree end");
+        assert_eq!(cursor(&e), (2, 6));
+    }
+
+    #[test]
+    fn typing_over_a_selection_is_one_step_that_restores_the_selection() {
+        let mut e = editor("hello world");
+        select(&mut e, Motion::WordRight);
+        e.perform(Action::Insert('X'));
+        assert_eq!(text(&e), "X world");
+        undo(&mut e);
+        assert_eq!(text(&e), "hello world");
+        assert_eq!(e.selected_text().as_deref(), Some("hello"));
+        redo(&mut e);
+        assert_eq!(text(&e), "X world");
+        assert_eq!(e.selection(), None);
+    }
+
+    #[test]
+    fn deleting_a_selection_across_lines_undoes_with_its_text_and_selection() {
+        let mut e = editor("one\ntwo\nthree");
+        at(&mut e, 0, 2);
+        e.perform(Action::Drag(Position::new(2, 2)));
+        e.perform(Action::Backspace);
+        assert_eq!(text(&e), "onree");
+        undo(&mut e);
+        assert_eq!(text(&e), "one\ntwo\nthree");
+        assert_eq!(e.selected_text().as_deref(), Some("e\ntwo\nth"));
+    }
+
+    #[test]
+    fn select_all_and_paste_is_one_step() {
+        let mut e = editor("a\nb\nc");
+        e.perform(Action::SelectAll);
+        e.perform(Action::Paste("new".to_string()));
+        undo(&mut e);
+        assert_eq!(text(&e), "a\nb\nc");
+    }
+
+    #[test]
+    fn a_new_edit_after_undo_discards_what_could_be_redone() {
+        let mut e = editor("");
+        type_str(&mut e, "ab");
+        undo(&mut e);
+        type_str(&mut e, "x");
+        redo(&mut e);
+        assert_eq!(text(&e), "x");
+    }
+
+    #[test]
+    fn several_undos_walk_back_through_every_step_and_redos_forward() {
+        let mut e = editor("");
+        type_str(&mut e, "one");
+        e.perform(Action::Enter);
+        type_str(&mut e, "two");
+        e.perform(Action::Paste(" pasted".to_string()));
+        for expected in ["one\ntwo", "one\n", "one", ""] {
+            undo(&mut e);
+            assert_eq!(text(&e), expected);
+        }
+        for expected in ["one", "one\n", "one\ntwo", "one\ntwo pasted"] {
+            redo(&mut e);
+            assert_eq!(text(&e), expected);
+        }
+    }
+
+    #[test]
+    fn undo_keeps_multibyte_text_intact() {
+        let mut e = editor("año");
+        mv(&mut e, Motion::DocEnd);
+        e.perform(Action::BackspaceWord);
+        assert_eq!(text(&e), "");
+        undo(&mut e);
+        assert_eq!(text(&e), "año");
+    }
+
+    #[test]
+    fn typing_a_long_run_stores_one_step_not_one_per_character() {
+        let mut e = editor("");
+        type_str(&mut e, &"x".repeat(5000));
+        assert_eq!(e.undo_steps(), 1);
+        assert!(e.history_bytes() < 10_000, "{}", e.history_bytes());
     }
 }

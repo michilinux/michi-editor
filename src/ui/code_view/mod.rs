@@ -4,6 +4,7 @@
 
 pub mod document;
 pub mod editor;
+pub mod history;
 pub mod widget;
 
 pub use document::{Document, Position};
