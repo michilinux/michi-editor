@@ -7,7 +7,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::document::{Document, Position};
 use super::history::{Caret, Edit, History, Kind as StepKind, end_of};
-use super::wrap::{VisualRows, breaks};
+use super::wrap::{self, VisualRows, breaks};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Motion {
@@ -402,15 +402,9 @@ impl Editor {
         (sub, start..cuts.get(sub).copied().unwrap_or(self.line(at.line).len()))
     }
 
-    /// Where End goes: the end of the line on its last row; on one that wraps on, just before its
-    /// last character (the space that hangs there), because the row's own end is the next row's start.
     fn row_end(&self, at: Position) -> usize {
         let (sub, row) = self.visual_row(at);
-        if sub == self.breaks_of(at.line).len() {
-            return row.end;
-        }
-        let last = self.line(at.line)[row.clone()].graphemes(true).next_back();
-        last.map_or(row.start, |g| (row.end - g.len()).max(row.start))
+        wrap::row_end(self.line(at.line), row, sub == self.breaks_of(at.line).len())
     }
 
     fn line(&self, index: usize) -> &str {

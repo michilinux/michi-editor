@@ -30,6 +30,7 @@ use iced::{Color, Element, Event, Font, Length, Pixels, Point, Rectangle, Size, 
 use super::document::Position;
 use super::editor::{Action, Editor, Motion};
 use super::highlight::Highlighter;
+use super::wrap::{self, breaks};
 use crate::syntax::{Kind, Syntax};
 
 /// Rows kept ready above and below the visible ones.
@@ -83,6 +84,11 @@ fn gutter_width(lines: usize, column: f32) -> f32 {
     number_width(lines, column) + 2.0 * GUTTER_PAD
 }
 
+/// Where the text starts, from the left edge of the widget, for a document of `lines` lines.
+pub fn text_left(lines: usize, column: f32) -> f32 {
+    gutter_width(lines, column) + PAD
+}
+
 /// The paragraphs of the rows near the viewport, by line index. It holds at most the visible rows
 /// plus `MARGIN` on each side because `retain` runs on every draw and drops the rest, which drops
 /// each `Paragraph` and its cosmic-text buffer with it.
@@ -108,6 +114,27 @@ fn row_fingerprint(text: &str, spans: &[(Range<usize>, Kind)]) -> u64 {
     text.hash(&mut hasher);
     spans.hash(&mut hasher);
     hasher.finish()
+}
+
+/// The spans of a line that fall inside one of its visual rows, moved so they start at the row.
+fn slice_spans(spans: &[(Range<usize>, Kind)], row: Range<usize>) -> Vec<(Range<usize>, Kind)> {
+    spans
+        .iter()
+        .filter_map(|(r, kind)| {
+            let (start, end) = (r.start.max(row.start), r.end.min(row.end));
+            (start < end).then(|| (start - row.start..end - row.start, *kind))
+        })
+        .collect()
+}
+
+/// One visual row on screen: which line it belongs to and which bytes of it it shows.
+#[derive(Debug, Clone)]
+struct RowRef {
+    vrow: usize,
+    line: usize,
+    range: Range<usize>,
+    /// The last row of its line (the only one that ends at the line's end).
+    last: bool,
 }
 
 /// The line cut into consecutive pieces, each with the kind of span it is or `None` for plain text.
@@ -184,6 +211,8 @@ struct State<P> {
     /// The line numbers of the same rows, built the same lazy way.
     numbers: RefCell<Cache<P>>,
     highlighter: RefCell<Highlighter>,
+    /// The width in columns the view wants rows wrapped at, from the last layout; the editor is told.
+    want_cols: Cell<Option<usize>>,
     /// Width of one column of the monospace font, measured once.
     column: Cell<f32>,
     dragging: Cell<bool>,
@@ -200,6 +229,7 @@ pub struct CodeView<'a, Message> {
     line_height: f32,
     style: Style,
     syntax: Syntax,
+    wrap: bool,
 }
 
 impl<'a, Message> CodeView<'a, Message> {
@@ -219,7 +249,14 @@ impl<'a, Message> CodeView<'a, Message> {
             line_height,
             style,
             syntax: Syntax::Plain,
+            wrap: false,
         }
+    }
+
+    /// Wraps lines at the width of the view. The scroll area should then scroll only vertically.
+    pub fn wrap(mut self, wrap: bool) -> Self {
+        self.wrap = wrap;
+        self
     }
 
     /// Colours the text as `syntax`. Only the rows near the viewport are ever tokenized.
@@ -262,14 +299,47 @@ impl<'a, Message> CodeView<'a, Message> {
         P::with_spans(self.text(spans.as_slice(), width))
     }
 
-    /// Where, from the left of the text, the character at byte `byte` of line `index` starts. The
-    /// paragraph counts in grapheme clusters, and so does the editor. `None` when the row has no
-    /// paragraph (it is not near the viewport).
-    fn x_of<P: Paragraph<Font = Font>>(&self, state: &State<P>, index: usize, byte: usize) -> Option<f32> {
-        let line = self.editor.document().line(index)?;
+    /// The visual rows `keep` (clamped to the ones that exist), each with the line and the bytes of it.
+    fn row_refs(&self, keep: Range<usize>) -> Vec<RowRef> {
+        let doc = self.editor.document();
+        let rows = self.editor.rows();
+        let end = keep.end.min(rows.total());
+        if keep.start >= end {
+            return Vec::new();
+        }
+        let (mut line, mut sub) = rows.locate(doc, keep.start);
+        let mut out = Vec::with_capacity(end - keep.start);
+        let mut vrow = keep.start;
+        while vrow < end && line < doc.line_count() {
+            let text = doc.line(line).unwrap_or("");
+            // the breaks of a line are worked out once for all the rows of it that are wanted
+            let cuts = self.editor.wrap().map_or_else(Vec::new, |cols| breaks(text, cols));
+            while sub <= cuts.len() && vrow < end {
+                let start = if sub == 0 { 0 } else { cuts[sub - 1] };
+                let stop = cuts.get(sub).copied().unwrap_or(text.len());
+                out.push(RowRef {
+                    vrow,
+                    line,
+                    range: start..stop,
+                    last: sub == cuts.len(),
+                });
+                vrow += 1;
+                sub += 1;
+            }
+            (line, sub) = (line + 1, 0);
+        }
+        out
+    }
+
+    /// Where, from the left of the text, the character at byte `byte` of the line starts, in the row
+    /// `row` shows. The paragraph counts in grapheme clusters, and so does the editor. `None` when the
+    /// row has no paragraph (it is not near the viewport).
+    fn x_of<P: Paragraph<Font = Font>>(&self, state: &State<P>, row: &RowRef, byte: usize) -> Option<f32> {
+        let line = self.editor.document().line(row.line)?;
         let cache = state.cache.borrow();
-        let (_, paragraph) = cache.rows.get(&index)?;
-        let graphemes = line[..byte.min(line.len())].graphemes(true).count();
+        let (_, paragraph) = cache.rows.get(&row.vrow)?;
+        let byte = byte.clamp(row.range.start, row.range.end);
+        let graphemes = line[row.range.start..byte].graphemes(true).count();
         Some(paragraph.grapheme_position(0, graphemes).map_or(0.0, |p| p.x))
     }
 
@@ -277,20 +347,27 @@ impl<'a, Message> CodeView<'a, Message> {
     /// of the row when there is one (every visible row has), and a throwaway one otherwise.
     fn position_at<P: Paragraph<Font = Font>>(&self, state: &State<P>, bounds: Rectangle, point: Point) -> Position {
         let doc = self.editor.document();
-        let row = ((point.y - bounds.y - PAD) / self.line_height).floor();
-        let line = (row.max(0.0) as usize).min(doc.line_count() - 1);
-        let text = doc.line(line).unwrap_or("");
+        let rows = self.editor.rows();
+        let vrow = (((point.y - bounds.y - PAD) / self.line_height).floor().max(0.0) as usize).min(rows.total() - 1);
+        let Some(row) = self.row_refs(vrow..vrow + 1).pop() else {
+            return Position::default();
+        };
+        let line = doc.line(row.line).unwrap_or("");
+        let text = &line[row.range.clone()];
         let local = Point::new(point.x - bounds.x - self.left(state), self.line_height / 2.0);
-        let hit = match state.cache.borrow().rows.get(&line) {
+        let hit = match state.cache.borrow().rows.get(&vrow) {
             Some((_, paragraph)) => paragraph.hit_test(local),
             None => self.paragraph::<P>(text, state.column.get(), &[]).hit_test(local),
         };
+        let end = wrap::row_end(line, row.range.clone(), row.last);
         let col = match hit {
-            Some(Hit::CharOffset(i)) => i,
-            None if local.x < 0.0 => 0,
-            None => text.len(),
+            Some(Hit::CharOffset(i)) => row.range.start + i,
+            None if local.x < 0.0 => row.range.start,
+            None => end,
         };
-        doc.clamp(Position::new(line, col))
+        // the end of a row that wraps on is the next row's start; the click meant this row
+        let col = if !row.last && col >= row.range.end { end } else { col };
+        doc.clamp(Position::new(row.line, col))
     }
 }
 
@@ -372,6 +449,7 @@ where
             cache: RefCell::new(Cache::new()),
             numbers: RefCell::new(Cache::new()),
             highlighter: RefCell::new(Highlighter::new(Syntax::Plain)),
+            want_cols: Cell::new(None),
             column: Cell::new(0.0),
             dragging: Cell::new(false),
             modifiers: Cell::new(Modifiers::default()),
@@ -380,21 +458,29 @@ where
     }
 
     fn size(&self) -> Size<Length> {
-        Size::new(Length::Shrink, Length::Shrink)
+        Size::new(if self.wrap { Length::Fill } else { Length::Shrink }, Length::Shrink)
     }
 
-    fn layout(&mut self, tree: &mut Tree, _renderer: &Renderer, _limits: &layout::Limits) -> layout::Node {
+    fn layout(&mut self, tree: &mut Tree, _renderer: &Renderer, limits: &layout::Limits) -> layout::Node {
         stats::LAYOUTS.fetch_add(1, Relaxed);
         let state = tree.state.downcast_ref::<State<Renderer::Paragraph>>();
         if state.column.get() == 0.0 {
             let probe = <Renderer::Paragraph as Paragraph>::with_text(self.text("0", 1000.0));
             state.column.set(probe.min_width());
         }
-        // Logical lines and visual rows are the same thing in this prototype (no wrapping), so the
-        // size is lines x line height by longest line x column width.
+        // The size is the visual rows by the line height, and the longest line by the column width,
+        // or, when wrapping, the width of the view: the rows themselves come from the editor.
         let doc = self.editor.document();
-        let width = self.left(state) + PAD + (doc.longest_line_chars() as f32 + 1.0) * state.column.get();
-        let height = 2.0 * PAD + doc.line_count() as f32 * self.line_height;
+        let avail = limits.max().width;
+        let wrap = self.wrap && avail.is_finite();
+        let cols = wrap.then(|| (((avail - self.left(state) - PAD) / state.column.get()).floor().max(1.0)) as usize);
+        state.want_cols.set(cols);
+        let width = if wrap {
+            avail
+        } else {
+            self.left(state) + PAD + (doc.longest_line_chars() as f32 + 1.0) * state.column.get()
+        };
+        let height = 2.0 * PAD + self.editor.rows().total() as f32 * self.line_height;
         layout::Node::new(Size::new(width, height))
     }
 
@@ -423,6 +509,9 @@ where
                 shell.request_redraw();
             }
             Event::Window(window::Event::RedrawRequested(_)) => {
+                if state.want_cols.get() != self.editor.wrap() {
+                    shell.publish((self.on_action)(Action::Wrap(state.want_cols.get())));
+                }
                 if !state.window_focused.get() {
                     shell.request_input_method::<&str>(&InputMethod::Disabled);
                     return;
@@ -430,11 +519,16 @@ where
                 // The input method wants the caret's rectangle in window coordinates, to put its
                 // candidate list next to it, and shows the composition itself over the caret.
                 let at = self.editor.cursor();
-                let x = self.x_of(state, at.line, at.col).unwrap_or(0.0);
+                let vrow = self.editor.cursor_row();
+                let x = self
+                    .row_refs(vrow..vrow + 1)
+                    .first()
+                    .and_then(|row| self.x_of(state, row, at.col))
+                    .unwrap_or(0.0);
                 let caret = Rectangle::new(
                     Point::new(
                         bounds.x + self.left(state) + x,
-                        bounds.y + PAD + at.line as f32 * self.line_height,
+                        bounds.y + PAD + vrow as f32 * self.line_height,
                     ),
                     Size::new(1.0, self.line_height),
                 );
@@ -534,55 +628,65 @@ where
         let state = tree.state.downcast_ref::<State<Renderer::Paragraph>>();
         let column = state.column.get();
         let doc = self.editor.document();
-        let rows = doc.line_count();
+        let total = self.editor.rows().total();
 
         let (first, last) = visible_rows(
             visible.y - bounds.y - PAD,
             visible.y + visible.height - bounds.y - PAD,
             self.line_height,
-            rows,
+            total,
         );
-        let keep = first.saturating_sub(MARGIN)..(last + MARGIN).min(rows);
+        let keep = first.saturating_sub(MARGIN)..(last + MARGIN).min(total);
+        let refs = self.row_refs(keep.clone());
 
         let mut cache = state.cache.borrow_mut();
-        cache.retain(keep.clone());
-        // The margin rows are created too, so scrolling by a few lines finds them ready.
-        let mut highlighter = state.highlighter.borrow_mut();
-        highlighter.set_syntax(self.syntax);
-        let colours = highlighter.rows(doc, keep.clone());
-        for (index, row) in keep.zip(&colours) {
-            let Some(line) = doc.line(index) else { break };
-            cache.get_or_create(index, row_fingerprint(line, &row.spans), || {
-                self.paragraph(line, column, &row.spans)
-            });
+        cache.retain(keep);
+        if let (Some(top), Some(bottom)) = (refs.first(), refs.last()) {
+            let mut highlighter = state.highlighter.borrow_mut();
+            highlighter.set_syntax(self.syntax);
+            let colours = highlighter.rows(doc, top.line..bottom.line + 1);
+            // The margin rows are created too, so scrolling by a few lines finds them ready.
+            for row in &refs {
+                let line = doc.line(row.line).unwrap_or("");
+                let text = &line[row.range.clone()];
+                let spans = colours
+                    .get(row.line - top.line)
+                    .map_or_else(Vec::new, |c| slice_spans(&c.spans, row.range.clone()));
+                cache.get_or_create(row.vrow, row_fingerprint(text, &spans), || {
+                    self.paragraph(text, column, &spans)
+                });
+            }
         }
         stats::PEAK_LIVE.fetch_max(cache.len(), Relaxed);
 
-        // Where, from the left of the text, the character at `byte` starts. The paragraph counts in
-        // grapheme clusters, and so does the editor, so a letter with an accent is one step.
-        let x_of = |index: usize, byte: usize| -> f32 {
-            let (Some(line), Some((_, paragraph))) = (doc.line(index), cache.rows.get(&index)) else {
+        // The rows that are on screen, not the margin.
+        let shown: Vec<&RowRef> = refs.iter().filter(|r| (first..last).contains(&r.vrow)).collect();
+        // Where, from the left of the text, the character at `byte` of the row starts. The paragraph
+        // counts in grapheme clusters, and so does the editor, so a letter with an accent is one step.
+        let x_of = |row: &RowRef, byte: usize| -> f32 {
+            let (Some(line), Some((_, paragraph))) = (doc.line(row.line), cache.rows.get(&row.vrow)) else {
                 return 0.0;
             };
-            let chars = line[..byte.min(line.len())].graphemes(true).count();
+            let byte = byte.clamp(row.range.start, row.range.end);
+            let chars = line[row.range.start..byte].graphemes(true).count();
             paragraph.grapheme_position(0, chars).map_or(0.0, |p| p.x)
         };
         let left = self.left(state);
-        let origin = |index: usize| Point::new(bounds.x + left, bounds.y + PAD + index as f32 * self.line_height);
+        let origin = |vrow: usize| Point::new(bounds.x + left, bounds.y + PAD + vrow as f32 * self.line_height);
 
         if let Some((start, end)) = self.editor.selection() {
-            for index in first.max(start.line)..last.min(end.line + 1) {
-                let from = if index == start.line { start.col } else { 0 };
-                let to = if index == end.line {
-                    end.col
-                } else {
-                    doc.line(index).map_or(0, str::len)
-                };
-                let x0 = x_of(index, from);
-                // a line break inside the selection is drawn as one more column
-                let x1 = x_of(index, to) + if index < end.line { column } else { 0.0 };
+            for row in shown.iter().filter(|r| (start.line..=end.line).contains(&r.line)) {
+                let from = if row.line == start.line { start.col } else { 0 };
+                let to = if row.line == end.line { end.col } else { usize::MAX };
+                let (from, to) = (
+                    from.clamp(row.range.start, row.range.end),
+                    to.clamp(row.range.start, row.range.end),
+                );
+                let x0 = x_of(row, from);
+                // a line break inside the selection is drawn as one more column, after its last row
+                let x1 = x_of(row, to) + if row.last && row.line < end.line { column } else { 0.0 };
                 if x1 > x0 {
-                    let top_left = origin(index);
+                    let top_left = origin(row.vrow);
                     renderer.fill_quad(
                         renderer::Quad {
                             bounds: Rectangle::new(
@@ -597,19 +701,20 @@ where
             }
         }
 
-        for index in first..last {
-            if let Some((_, paragraph)) = cache.rows.get(&index) {
-                renderer.fill_paragraph(paragraph, origin(index), style.text_color, visible);
+        for row in &shown {
+            if let Some((_, paragraph)) = cache.rows.get(&row.vrow) {
+                renderer.fill_paragraph(paragraph, origin(row.vrow), style.text_color, visible);
             }
         }
 
         let at = self.editor.cursor();
-        if (first..last).contains(&at.line) {
-            let top_left = origin(at.line);
+        let cursor_row = self.editor.cursor_row();
+        if let Some(row) = shown.iter().find(|r| r.vrow == cursor_row) {
+            let top_left = origin(row.vrow);
             renderer.fill_quad(
                 renderer::Quad {
                     bounds: Rectangle::new(
-                        Point::new(top_left.x + x_of(at.line, at.col), top_left.y),
+                        Point::new(top_left.x + x_of(row, at.col), top_left.y),
                         Size::new(CURSOR_WIDTH, self.line_height),
                     ),
                     ..renderer::Quad::default()
@@ -621,11 +726,16 @@ where
         // The gutter goes last and in a layer of its own: within one layer iced draws every quad
         // before any text, so a background quad alone would not hide the text scrolled under it. It
         // stays at the left edge of the view when the text scrolls sideways; its rows scroll with the
-        // text, so they cannot drift.
-        let gutter = gutter_width(rows, column);
-        let number_width = number_width(rows, column);
+        // text, so they cannot drift. Only the first row of a wrapped line carries its number.
+        let lines = doc.line_count();
+        let gutter = gutter_width(lines, column);
+        let number_width = number_width(lines, column);
         let mut numbers = state.numbers.borrow_mut();
-        numbers.retain(first..last);
+        let numbered: Vec<&&RowRef> = shown.iter().filter(|r| r.range.start == 0).collect();
+        numbers.retain(match (numbered.first(), numbered.last()) {
+            (Some(top), Some(bottom)) => top.line..bottom.line + 1,
+            _ => 0..0,
+        });
         let strip = Rectangle::new(Point::new(visible.x, visible.y), Size::new(gutter, visible.height));
         renderer.with_layer(strip, |renderer| {
             renderer.fill_quad(
@@ -635,13 +745,13 @@ where
                 },
                 self.style.gutter_background,
             );
-            for index in first..last {
-                let label = (index + 1).to_string();
-                let paragraph = numbers.get_or_create(index, number_width.to_bits() as u64, || {
+            for row in numbered {
+                let label = (row.line + 1).to_string();
+                let paragraph = numbers.get_or_create(row.line, number_width.to_bits() as u64, || {
                     <Renderer::Paragraph as Paragraph>::with_text(self.text(&label, number_width))
                 });
                 let x = flush_right(visible.x + GUTTER_PAD, number_width, paragraph.min_width());
-                let top = bounds.y + PAD + index as f32 * self.line_height;
+                let top = bounds.y + PAD + row.vrow as f32 * self.line_height;
                 renderer.fill_paragraph(paragraph, Point::new(x, top), self.style.gutter_text, strip);
             }
         });
@@ -667,6 +777,16 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spans_are_cut_to_the_row_and_move_with_it() {
+        let spans = [(0..3, Kind::Key), (6..14, Kind::String), (20..24, Kind::Number)];
+        // the row shows bytes 5..15 of the line
+        assert_eq!(slice_spans(&spans, 5..15), vec![(1..9, Kind::String)]);
+        assert_eq!(slice_spans(&spans, 0..8), vec![(0..3, Kind::Key), (6..8, Kind::String)]);
+        assert_eq!(slice_spans(&spans, 14..20), vec![]);
+        assert_eq!(slice_spans(&spans, 0..30).len(), 3);
+    }
 
     #[test]
     fn a_line_without_spans_is_one_plain_piece() {

@@ -11,4 +11,4 @@ pub mod wrap;
 
 pub use document::{Document, Position};
 pub use editor::{Action, Editor, Motion};
-pub use widget::{CodeView, Style, stats};
+pub use widget::{CodeView, Style, stats, text_left};

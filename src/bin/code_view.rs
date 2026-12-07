@@ -14,7 +14,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 
 use code_view::widget::PAD;
-use code_view::{Action, CodeView, Document, Editor, Motion, Position, Style, stats};
+use code_view::{Action, CodeView, Document, Editor, Motion, Position, Style, stats, text_left};
 use unicode_segmentation::UnicodeSegmentation;
 
 use iced::widget::{Id, column, scrollable, text};
@@ -84,6 +84,7 @@ struct EditBench {
 struct App {
     editor: Editor,
     syntax: syntax::Syntax,
+    wrap: bool,
     started: Instant,
     bench: Option<Bench>,
     edit_bench: Option<EditBench>,
@@ -137,15 +138,20 @@ impl App {
             style,
             Message::Action,
         )
-        .syntax(self.syntax);
+        .syntax(self.syntax)
+        .wrap(self.wrap);
         let cursor = self.editor.cursor();
         column![
             scrollable(view)
                 .id(id())
                 .on_scroll(Message::Scrolled)
-                .direction(scrollable::Direction::Both {
-                    vertical: scrollable::Scrollbar::new(),
-                    horizontal: scrollable::Scrollbar::new()
+                .direction(if self.wrap {
+                    scrollable::Direction::Vertical(scrollable::Scrollbar::new())
+                } else {
+                    scrollable::Direction::Both {
+                        vertical: scrollable::Scrollbar::new(),
+                        horizontal: scrollable::Scrollbar::new(),
+                    }
                 })
                 .width(Length::Fill)
                 .height(Length::Fill),
@@ -172,15 +178,22 @@ impl App {
             .document()
             .line(at.line)
             .map_or(0, |l| l[..at.col].graphemes(true).count());
-        let (x, y) = (PAD + chars as f32 * COLUMN, PAD + at.line as f32 * LINE_HEIGHT);
+        let left = text_left(self.editor.document().line_count(), COLUMN);
+        let (x, y) = (
+            left + chars as f32 * COLUMN,
+            PAD + self.editor.cursor_row() as f32 * LINE_HEIGHT,
+        );
         let mut offset = self.offset;
         if y < offset.y {
             offset.y = y - PAD;
         } else if y + LINE_HEIGHT + PAD > offset.y + self.view.height {
             offset.y = y + LINE_HEIGHT + PAD - self.view.height;
         }
-        if x - PAD < offset.x {
-            offset.x = (x - PAD).max(0.0);
+        // wrapped text never scrolls sideways; otherwise keep the cursor out from under the gutter
+        if self.wrap {
+            offset.x = 0.0;
+        } else if x - left < offset.x {
+            offset.x = (x - left).max(0.0);
         } else if x + COLUMN + PAD > offset.x + self.view.width {
             offset.x = x + COLUMN + PAD - self.view.width;
         }
@@ -466,6 +479,7 @@ fn main() -> iced::Result {
                 App {
                     editor: Editor::new(document.clone()),
                     syntax: syntax::Syntax::from_path(std::path::Path::new(&path)),
+                    wrap: std::env::args().any(|a| a == "--wrap"),
                     started: Instant::now(),
                     bench: make_bench(),
                     edit_bench: edit.then(|| EditBench {
