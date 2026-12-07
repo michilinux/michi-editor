@@ -200,6 +200,10 @@ impl Document {
         }
         let tail = line.split_off(at.col);
         line.push_str(&first);
+        // `split_off` leaves the head with the capacity of the whole line: a megabyte for each Enter
+        if line.capacity() > 2 * line.len() + 64 {
+            line.shrink_to_fit();
+        }
         let last = rest.len() - 1;
         let end = Position::new(at.line + rest.len(), rest[last].len());
         let mut new_lines = rest;
@@ -495,5 +499,16 @@ mod tests {
         let (a, b) = (doc("a\nb"), doc("a\nb"));
         a.take_dirty_from();
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn pressing_enter_in_a_long_line_does_not_multiply_its_memory() {
+        let mut d = doc(&"x".repeat(1_000_000));
+        let mut at = d.insert_str(Position::new(0, 0), &"y".repeat(2_000));
+        for _ in 0..1_000 {
+            at = d.insert_str(at, "\n");
+        }
+        let held: usize = d.lines.iter().map(String::capacity).sum();
+        assert!(held < 4_000_000, "{held} bytes of capacity for 1 MB of text");
     }
 }
