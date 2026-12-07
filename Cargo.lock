@@ -1307,6 +1307,7 @@ dependencies = [
  "iced",
  "rfd",
  "unicode-segmentation",
+ "unicode-width",
 ]
 
 [[package]]
