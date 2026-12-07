@@ -69,6 +69,12 @@ fn number_width(lines: usize, column: f32) -> f32 {
     digits(lines).max(MIN_DIGITS) as f32 * column
 }
 
+/// Where a text `width` wide starts so that it ends at the right end of an area that starts at
+/// `left` and is `area` wide.
+fn flush_right(left: f32, area: f32, width: f32) -> f32 {
+    left + (area - width).max(0.0)
+}
+
 fn gutter_width(lines: usize, column: f32) -> f32 {
     number_width(lines, column) + 2.0 * GUTTER_PAD
 }
@@ -543,36 +549,33 @@ where
             );
         }
 
-        // The gutter goes last, over whatever has scrolled under it, and stays at the left edge of
-        // the view when the text scrolls sideways. Rows scroll with the text, so they cannot drift.
+        // The gutter goes last and in a layer of its own: within one layer iced draws every quad
+        // before any text, so a background quad alone would not hide the text scrolled under it. It
+        // stays at the left edge of the view when the text scrolls sideways; its rows scroll with the
+        // text, so they cannot drift.
         let gutter = gutter_width(rows, column);
-        renderer.fill_quad(
-            renderer::Quad {
-                bounds: Rectangle::new(Point::new(visible.x, visible.y), Size::new(gutter, visible.height)),
-                ..renderer::Quad::default()
-            },
-            self.style.gutter_background,
-        );
         let number_width = number_width(rows, column);
         let mut numbers = state.numbers.borrow_mut();
         numbers.retain(first..last);
-        for index in first..last {
-            let label = (index + 1).to_string();
-            let paragraph = numbers.get_or_create(index, number_width.to_bits() as u64, || {
-                <Renderer::Paragraph as Paragraph>::with_text(Text {
-                    bounds: Size::new(number_width, self.line_height),
-                    align_x: text::Alignment::Right,
-                    ..self.text(&label, number_width)
-                })
-            });
-            let top = bounds.y + PAD + index as f32 * self.line_height;
-            renderer.fill_paragraph(
-                paragraph,
-                Point::new(visible.x + GUTTER_PAD, top),
-                self.style.gutter_text,
-                visible,
+        let strip = Rectangle::new(Point::new(visible.x, visible.y), Size::new(gutter, visible.height));
+        renderer.with_layer(strip, |renderer| {
+            renderer.fill_quad(
+                renderer::Quad {
+                    bounds: strip,
+                    ..renderer::Quad::default()
+                },
+                self.style.gutter_background,
             );
-        }
+            for index in first..last {
+                let label = (index + 1).to_string();
+                let paragraph = numbers.get_or_create(index, number_width.to_bits() as u64, || {
+                    <Renderer::Paragraph as Paragraph>::with_text(self.text(&label, number_width))
+                });
+                let x = flush_right(visible.x + GUTTER_PAD, number_width, paragraph.min_width());
+                let top = bounds.y + PAD + index as f32 * self.line_height;
+                renderer.fill_paragraph(paragraph, Point::new(x, top), self.style.gutter_text, strip);
+            }
+        });
 
         let ns = started.elapsed().as_nanos() as u64;
         stats::DRAWS.fetch_add(1, Relaxed);
@@ -623,6 +626,13 @@ mod tests {
         assert_eq!(gutter_width(999, column), 3.0 * column + edge);
         assert_eq!(gutter_width(1_000, column), 4.0 * column + edge);
         assert_eq!(gutter_width(50_000, column), 5.0 * column + edge);
+    }
+
+    #[test]
+    fn a_number_is_flush_with_the_right_end_of_its_area() {
+        assert_eq!(flush_right(8.0, 40.0, 10.0), 38.0);
+        assert_eq!(flush_right(8.0, 40.0, 40.0), 8.0);
+        assert_eq!(flush_right(8.0, 40.0, 50.0), 8.0, "never to the left of the area");
     }
 
     #[test]
