@@ -325,6 +325,7 @@ impl App {
                     &mut slowest,
                     &mut [Action::SelectAll, Action::Backspace].into_iter(),
                 ),
+                1 => {}
                 _ => {
                     let text = bench.whole_text.clone();
                     let t = Instant::now();
