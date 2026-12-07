@@ -49,8 +49,8 @@ release ver:
     last=${last#v}
     last=${last:-0.0.0}
 
-    [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "give the version as x.y.z, e.g. just release 0.2.0"
-    [[ $v != "$last" && $(printf '%s\n%s\n' "$last" "$v" | sort -V | tail -1) == "$v" ]] || fail "$v is not newer than the last release ($last)"
+    [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?$ ]] || fail "give the version as x.y.z or x.y.z-rcN, e.g. just release 0.2.0"
+    [[ ${v%%-*} != "$last" && $(printf '%s\n%s\n' "$last" "${v%%-*}" | sort -V | tail -1) == "${v%%-*}" ]] || fail "$v is not newer than the last release ($last)"
     [[ -n $(dist/release-notes.sh Unreleased) ]] || fail "CHANGELOG.md has nothing under ## Unreleased"
     [[ $(git branch --show-current) == main ]] || fail "switch to main first"
     [[ -z $(git status --porcelain) ]] || fail "commit or stash your changes first"

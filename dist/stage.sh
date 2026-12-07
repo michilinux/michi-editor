@@ -9,8 +9,9 @@ d=$dest$prefix
 
 install -Dm755 "$bin" "$d/bin/michi-editor"
 install -Dm644 "$root/dist/$id.desktop" -t "$d/share/applications/"
+install -Dm644 "$root/dist/$id.metainfo.xml" -t "$d/share/metainfo/"
 install -Dm644 "$root/assets/logo.svg" "$d/share/icons/hicolor/scalable/apps/$id.svg"
 # single-colour icon for notifications and trays; the shell recolours it to the theme
 install -Dm644 "$root/assets/logo-symbolic-black.svg" "$d/share/icons/hicolor/symbolic/apps/$id-symbolic.svg"
 install -Dm644 "$root/LICENSE" -t "$d/share/licenses/michi-editor/"
-# the metainfo and the README are added to this list when they exist
+install -Dm644 "$root/README.md" -t "$d/share/doc/michi-editor/"

@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.michilinux.MichiEditor</id>
+  <name>Michi Editor</name>
+  <summary>Plain-text editor for configuration files and Markdown</summary>
+  <developer id="io.github.michilinux">
+    <name>Michi Linux</name>
+  </developer>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <launchable type="desktop-id">io.github.michilinux.MichiEditor.desktop</launchable>
+  <description>
+    <p>
+      A light, fast plain-text editor for configuration files (INI/CONF, TOML, JSON, YAML) and Markdown, themed with
+      Michi Carbonfox.
+    </p>
+    <p>
+      Tabs, syntax highlighting, find and replace, line wrap, a command palette and encoding detection. It draws on
+      the CPU, so it needs no GPU drivers and stays small.
+    </p>
+  </description>
+  <url type="homepage">https://github.com/michilinux/michi-editor</url>
+  <url type="bugtracker">https://github.com/michilinux/michi-editor/issues</url>
+  <url type="vcs-browser">https://github.com/michilinux/michi-editor</url>
+  <categories>
+    <category>Utility</category>
+    <category>TextEditor</category>
+  </categories>
+  <provides>
+    <binary>michi-editor</binary>
+  </provides>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+  <releases>
+  </releases>
+</component>
