@@ -18,7 +18,7 @@ use iced::advanced::clipboard::{self, Clipboard};
 use iced::advanced::input_method::{self, InputMethod};
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer;
-use iced::advanced::text::{self, Hit, Paragraph, Text};
+use iced::advanced::text::{self, Hit, Paragraph, Span, Text};
 use iced::advanced::widget::{Tree, tree};
 use iced::advanced::{Shell, Widget, mouse};
 use unicode_segmentation::UnicodeSegmentation;
@@ -29,6 +29,8 @@ use iced::{Color, Element, Event, Font, Length, Pixels, Point, Rectangle, Size, 
 
 use super::document::Position;
 use super::editor::{Action, Editor, Motion};
+use super::highlight::Highlighter;
+use crate::syntax::{Kind, Syntax};
 
 /// Rows kept ready above and below the visible ones.
 pub const MARGIN: usize = 20;
@@ -58,6 +60,8 @@ pub struct Style {
     pub selection: Color,
     pub gutter_text: Color,
     pub gutter_background: Color,
+    /// The colour of each kind of syntax span; text outside any span uses the theme's text colour.
+    pub kind: fn(Kind) -> Color,
 }
 
 fn digits(n: usize) -> usize {
@@ -94,6 +98,45 @@ fn fingerprint(text: &str) -> u64 {
     let mut hasher = DefaultHasher::new();
     text.hash(&mut hasher);
     hasher.finish()
+}
+
+/// Identifies a row by its text and its colours. The spans come from the text and the state the line
+/// starts in, so a line that did not change but whose colours did (a fence opened above it) is a
+/// different row and gets built again.
+fn row_fingerprint(text: &str, spans: &[(Range<usize>, Kind)]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    spans.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// The line cut into consecutive pieces, each with the kind of span it is or `None` for plain text.
+/// Whatever a span claims, the pieces end on character boundaries inside the line and leave no gap.
+fn pieces(line: &str, spans: &[(Range<usize>, Kind)]) -> Vec<(Range<usize>, Option<Kind>)> {
+    let cut = |at: usize| {
+        let mut at = at.min(line.len());
+        while !line.is_char_boundary(at) {
+            at -= 1;
+        }
+        at
+    };
+    let mut out = Vec::with_capacity(spans.len() * 2 + 1);
+    let mut at = 0;
+    for (range, kind) in spans {
+        let (start, end) = (cut(range.start).max(at), cut(range.end));
+        if end <= start {
+            continue;
+        }
+        if start > at {
+            out.push((at..start, None));
+        }
+        out.push((start..end, Some(*kind)));
+        at = end;
+    }
+    if at < line.len() {
+        out.push((at..line.len(), None));
+    }
+    out
 }
 
 impl<P> Cache<P> {
@@ -140,6 +183,7 @@ struct State<P> {
     cache: RefCell<Cache<P>>,
     /// The line numbers of the same rows, built the same lazy way.
     numbers: RefCell<Cache<P>>,
+    highlighter: RefCell<Highlighter>,
     /// Width of one column of the monospace font, measured once.
     column: Cell<f32>,
     dragging: Cell<bool>,
@@ -155,6 +199,7 @@ pub struct CodeView<'a, Message> {
     size: Pixels,
     line_height: f32,
     style: Style,
+    syntax: Syntax,
 }
 
 impl<'a, Message> CodeView<'a, Message> {
@@ -173,10 +218,17 @@ impl<'a, Message> CodeView<'a, Message> {
             size: size.into(),
             line_height,
             style,
+            syntax: Syntax::Plain,
         }
     }
 
-    fn text<'t>(&self, content: &'t str, width: f32) -> Text<&'t str, Font> {
+    /// Colours the text as `syntax`. Only the rows near the viewport are ever tokenized.
+    pub fn syntax(mut self, syntax: Syntax) -> Self {
+        self.syntax = syntax;
+        self
+    }
+
+    fn text<T>(&self, content: T, width: f32) -> Text<T, Font> {
         Text {
             content,
             bounds: Size::new(width, self.line_height),
@@ -195,8 +247,19 @@ impl<'a, Message> CodeView<'a, Message> {
         gutter_width(self.editor.document().line_count(), state.column.get()) + PAD
     }
 
-    fn paragraph<P: Paragraph<Font = Font>>(&self, line: &str, column: f32) -> P {
-        P::with_text(self.text(line, (line.chars().count() as f32 + 1.0) * column))
+    fn paragraph<P: Paragraph<Font = Font>>(&self, line: &str, column: f32, spans: &[(Range<usize>, Kind)]) -> P {
+        let width = (line.chars().count() as f32 + 1.0) * column;
+        let spans: Vec<Span<'_, (), Font>> = pieces(line, spans)
+            .into_iter()
+            .map(|(range, kind)| {
+                let span = Span::new(&line[range]);
+                match kind {
+                    Some(kind) => span.color((self.style.kind)(kind)),
+                    None => span,
+                }
+            })
+            .collect();
+        P::with_spans(self.text(spans.as_slice(), width))
     }
 
     /// Where, from the left of the text, the character at byte `byte` of line `index` starts. The
@@ -220,7 +283,7 @@ impl<'a, Message> CodeView<'a, Message> {
         let local = Point::new(point.x - bounds.x - self.left(state), self.line_height / 2.0);
         let hit = match state.cache.borrow().rows.get(&line) {
             Some((_, paragraph)) => paragraph.hit_test(local),
-            None => self.paragraph::<P>(text, state.column.get()).hit_test(local),
+            None => self.paragraph::<P>(text, state.column.get(), &[]).hit_test(local),
         };
         let col = match hit {
             Some(Hit::CharOffset(i)) => i,
@@ -308,6 +371,7 @@ where
         tree::State::new(State::<Renderer::Paragraph> {
             cache: RefCell::new(Cache::new()),
             numbers: RefCell::new(Cache::new()),
+            highlighter: RefCell::new(Highlighter::new(Syntax::Plain)),
             column: Cell::new(0.0),
             dragging: Cell::new(false),
             modifiers: Cell::new(Modifiers::default()),
@@ -483,9 +547,14 @@ where
         let mut cache = state.cache.borrow_mut();
         cache.retain(keep.clone());
         // The margin rows are created too, so scrolling by a few lines finds them ready.
-        for index in keep {
+        let mut highlighter = state.highlighter.borrow_mut();
+        highlighter.set_syntax(self.syntax);
+        let colours = highlighter.rows(doc, keep.clone());
+        for (index, row) in keep.zip(&colours) {
             let Some(line) = doc.line(index) else { break };
-            cache.get_or_create(index, fingerprint(line), || self.paragraph(line, column));
+            cache.get_or_create(index, row_fingerprint(line, &row.spans), || {
+                self.paragraph(line, column, &row.spans)
+            });
         }
         stats::PEAK_LIVE.fetch_max(cache.len(), Relaxed);
 
@@ -598,6 +667,57 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_without_spans_is_one_plain_piece() {
+        assert_eq!(pieces("abc", &[]), vec![(0..3, None)]);
+        assert_eq!(pieces("", &[]), vec![]);
+    }
+
+    #[test]
+    fn spans_split_the_line_and_the_gaps_stay_plain() {
+        let spans = [(2..5, Kind::String), (7..9, Kind::Number)];
+        assert_eq!(
+            pieces("a=\"xy\" #12", &spans),
+            vec![
+                (0..2, None),
+                (2..5, Some(Kind::String)),
+                (5..7, None),
+                (7..9, Some(Kind::Number)),
+                (9..10, None),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_pieces_always_cover_the_whole_line_without_overlap() {
+        let line = "k = \"ñandú\" # 日本";
+        let spans = [
+            (0..1, Kind::Key),
+            (4..12, Kind::String),
+            (13..line.len(), Kind::Comment),
+        ];
+        let all = pieces(line, &spans);
+        assert_eq!(all.first().unwrap().0.start, 0);
+        assert_eq!(all.last().unwrap().0.end, line.len());
+        assert!(all.windows(2).all(|w| w[0].0.end == w[1].0.start));
+        assert!(
+            all.iter()
+                .all(|(r, _)| line.is_char_boundary(r.start) && line.is_char_boundary(r.end))
+        );
+    }
+
+    #[test]
+    fn a_span_that_runs_past_the_line_or_off_a_boundary_is_cut_back() {
+        let line = "añ";
+        // 2 is inside the two-byte ñ, 99 is past the end
+        let all = pieces(line, &[(0..2, Kind::Key), (3..99, Kind::String)]);
+        assert!(
+            all.iter()
+                .all(|(r, _)| line.is_char_boundary(r.start) && line.is_char_boundary(r.end))
+        );
+        assert_eq!(all.last().unwrap().0.end, line.len());
+    }
 
     #[test]
     fn digits_of_a_line_count() {

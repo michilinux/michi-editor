@@ -83,6 +83,7 @@ struct EditBench {
 
 struct App {
     editor: Editor,
+    syntax: syntax::Syntax,
     started: Instant,
     bench: Option<Bench>,
     edit_bench: Option<EditBench>,
@@ -103,6 +104,18 @@ fn id() -> Id {
     Id::new("code-view")
 }
 
+/// Carbonfox dark, as the real editor's `Palette::kind_color` maps it.
+fn kind(kind: syntax::Kind) -> Color {
+    use syntax::Kind::*;
+    match kind {
+        Comment | Punct => Color::from_rgb8(0xDF, 0xDF, 0xE0),
+        String => Color::from_rgb8(0x25, 0xBE, 0x6A),
+        Number => Color::from_rgb8(0x78, 0xA9, 0xFF),
+        Key => Color::from_rgb8(0xFF, 0x9F, 0x43),
+        Heading => Color::from_rgb8(0x3D, 0xDB, 0xD9),
+    }
+}
+
 impl App {
     fn theme(&self) -> Theme {
         Theme::Dark
@@ -114,6 +127,7 @@ impl App {
             selection: Color::from_rgb8(0x52, 0x52, 0x53),
             gutter_text: Color::from_rgb8(0x52, 0x52, 0x53),
             gutter_background: Color::from_rgb8(0x28, 0x28, 0x28),
+            kind,
         };
         let view = CodeView::new(
             &self.editor,
@@ -122,7 +136,8 @@ impl App {
             LINE_HEIGHT,
             style,
             Message::Action,
-        );
+        )
+        .syntax(self.syntax);
         let cursor = self.editor.cursor();
         column![
             scrollable(view)
@@ -450,6 +465,7 @@ fn main() -> iced::Result {
             (
                 App {
                     editor: Editor::new(document.clone()),
+                    syntax: syntax::Syntax::from_path(std::path::Path::new(&path)),
                     started: Instant::now(),
                     bench: make_bench(),
                     edit_bench: edit.then(|| EditBench {
