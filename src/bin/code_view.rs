@@ -333,6 +333,7 @@ impl App {
                         &mut std::iter::once(Action::Click {
                             at: Position::new(middle, 0),
                             extend: false,
+                            upstream: false,
                         }),
                     );
                 }

@@ -104,17 +104,6 @@ fn block_rows(doc: &Document, cols: usize, first: usize) -> usize {
         .sum()
 }
 
-/// Where the cursor goes for End, or for a click past the end of a visual row: the end of the line on
-/// its last row; on one that wraps on, just before its last character (the space that hangs there),
-/// because the row's own end is the start of the next one.
-pub fn row_end(line: &str, row: Range<usize>, is_last: bool) -> usize {
-    if is_last {
-        return row.end;
-    }
-    let last = line[row.clone()].graphemes(true).next_back();
-    last.map_or(row.start, |g| (row.end - g.len()).max(row.start))
-}
-
 /// Where visual rows begin, for a document wrapped at `cols` (or not wrapped at all).
 #[derive(Debug, Clone, Default)]
 pub struct VisualRows {
@@ -491,15 +480,6 @@ mod tests {
         assert_eq!(v.total(), 1);
         assert_eq!(v.locate(&d, 0), (0, 0));
         assert_eq!(v.range(&d, 0, 0), 0..0);
-    }
-
-    #[test]
-    fn the_end_of_a_row_that_wraps_on_is_before_its_last_character() {
-        assert_eq!(row_end("aaa bbb ccc", 0..8, false), 7);
-        assert_eq!(row_end("aaa bbb ccc", 8..11, true), 11);
-        assert_eq!(row_end("abcdefgh", 0..4, false), 3, "a hard cut loses one place too");
-        assert_eq!(row_end("añb", 0..3, false), 1, "by whole characters");
-        assert_eq!(row_end("ab", 2..2, false), 2, "an empty row has nowhere else");
     }
 
     #[test]

@@ -31,7 +31,7 @@ use super::document::Position;
 use super::editor::{Action, Editor, Motion};
 use super::highlight::Highlighter;
 use super::width;
-use super::wrap::{self, breaks};
+use super::wrap::breaks;
 use crate::syntax::{Kind, Syntax};
 
 /// Rows kept ready above and below the visible ones.
@@ -344,14 +344,21 @@ impl<'a, Message> CodeView<'a, Message> {
         Some(paragraph.grapheme_position(0, graphemes).map_or(0.0, |p| p.x))
     }
 
-    /// Where, in document terms, a point in the widget's coordinates falls. Uses the cached paragraph
-    /// of the row when there is one (every visible row has), and a throwaway one otherwise.
-    fn position_at<P: Paragraph<Font = Font>>(&self, state: &State<P>, bounds: Rectangle, point: Point) -> Position {
+    /// Where, in document terms, a point in the widget's coordinates falls, and whether it is the end
+    /// of a row that wraps on (the same position as the start of the next row, but meant on this one).
+    /// Uses the cached paragraph of the row when there is one (every visible row has), and a
+    /// throwaway one otherwise.
+    fn position_at<P: Paragraph<Font = Font>>(
+        &self,
+        state: &State<P>,
+        bounds: Rectangle,
+        point: Point,
+    ) -> (Position, bool) {
         let doc = self.editor.document();
         let rows = self.editor.rows();
         let vrow = (((point.y - bounds.y - PAD) / self.line_height).floor().max(0.0) as usize).min(rows.total() - 1);
         let Some(row) = self.row_refs(vrow..vrow + 1).pop() else {
-            return Position::default();
+            return (Position::default(), false);
         };
         let line = doc.line(row.line).unwrap_or("");
         let text = &line[row.range.clone()];
@@ -360,15 +367,16 @@ impl<'a, Message> CodeView<'a, Message> {
             Some((_, paragraph)) => paragraph.hit_test(local),
             None => self.paragraph::<P>(text, state.column.get(), &[]).hit_test(local),
         };
-        let end = wrap::row_end(line, row.range.clone(), row.last);
         let col = match hit {
             Some(Hit::CharOffset(i)) => row.range.start + i,
             None if local.x < 0.0 => row.range.start,
-            None => end,
+            None => row.range.end,
         };
-        // the end of a row that wraps on is the next row's start; the click meant this row
-        let col = if !row.last && col >= row.range.end { end } else { col };
-        doc.clamp(Position::new(row.line, col))
+        // a click at or past the end of a row that wraps on means the end of that row
+        (
+            doc.clamp(Position::new(row.line, col)),
+            !row.last && col >= row.range.end,
+        )
     }
 }
 
@@ -574,11 +582,12 @@ where
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 if let Some(point) = cursor.position_over(bounds) {
-                    let at = self.position_at(state, bounds, point);
+                    let (at, upstream) = self.position_at(state, bounds, point);
                     state.dragging.set(true);
                     shell.publish((self.on_action)(Action::Click {
                         at,
                         extend: state.modifiers.get().shift(),
+                        upstream,
                     }));
                     shell.capture_event();
                     shell.request_redraw();
@@ -586,7 +595,7 @@ where
             }
             Event::Mouse(mouse::Event::CursorMoved { .. }) if state.dragging.get() => {
                 if let Some(point) = cursor.position() {
-                    let at = self.position_at(state, bounds, point);
+                    let (at, _) = self.position_at(state, bounds, point);
                     shell.publish((self.on_action)(Action::Drag(at)));
                     shell.request_redraw();
                 }

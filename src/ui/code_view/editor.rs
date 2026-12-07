@@ -8,7 +8,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use super::document::{Document, Position};
 use super::history::{Caret, Edit, History, Kind as StepKind, end_of};
 use super::width;
-use super::wrap::{self, VisualRows, breaks};
+use super::wrap::{VisualRows, breaks};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Motion {
@@ -58,6 +58,9 @@ pub enum Action {
     Click {
         at: Position,
         extend: bool,
+        /// Show a position that is a row break at the end of the row before it, not the start of the
+        /// one after (a click to the right of where a row ends).
+        upstream: bool,
     },
     /// The mouse moving with the button held: extends the selection from where the press was.
     Drag(Position),
@@ -85,6 +88,11 @@ pub struct Editor {
     /// The first line edited since `rows` was brought up to date.
     rows_dirty: Option<(usize, usize)>,
     preedit: Option<Preedit>,
+    /// The cursor is at a row break and is shown at the end of the row before it, not at the start of
+    /// the one after: the same position in the text, a different place on screen.
+    upstream: bool,
+    /// What `upstream` becomes when the action being performed ends; only a few actions ask for it.
+    next_upstream: bool,
     /// The edits the action being performed has made so far; they become one undo step.
     pending: Vec<Edit>,
 }
@@ -101,6 +109,8 @@ impl Editor {
             rows: VisualRows::new(),
             rows_dirty: Some((0, usize::MAX)),
             preedit: None,
+            upstream: false,
+            next_upstream: false,
             pending: Vec::new(),
         };
         editor.sync_rows();
@@ -117,7 +127,12 @@ impl Editor {
 
     /// The visual row the cursor is in, counting from the top of the document.
     pub fn cursor_row(&self) -> usize {
-        self.rows.row_of(&self.doc, self.cursor)
+        let row = self.rows.row_of(&self.doc, self.cursor);
+        if self.upstream && self.breaks_of(self.cursor.line).contains(&self.cursor.col) {
+            row.saturating_sub(1)
+        } else {
+            row
+        }
     }
 
     fn sync_rows(&mut self) {
@@ -175,6 +190,8 @@ impl Editor {
             Action::Delete if !selecting => StepKind::Deleting,
             _ => StepKind::Other,
         };
+        // composing text does not move the cursor, so it does not end where it is shown
+        let keep_upstream = matches!(action, Action::Preedit { .. });
         let is_edit = matches!(
             action,
             Action::Insert(_)
@@ -191,6 +208,11 @@ impl Editor {
             self.preedit = None;
         }
         self.apply(action);
+        self.upstream = if keep_upstream {
+            self.upstream
+        } else {
+            std::mem::take(&mut self.next_upstream)
+        };
         if !self.pending.is_empty() {
             let edits = std::mem::take(&mut self.pending);
             self.history.record(edits, kind, before, self.cursor);
@@ -230,8 +252,9 @@ impl Editor {
                 self.cursor = self.doc.end();
                 self.want = None;
             }
-            Action::Click { at, extend } => {
+            Action::Click { at, extend, upstream } => {
                 let at = self.doc.clamp(at);
+                self.next_upstream = upstream;
                 if extend {
                     self.anchor.get_or_insert(self.cursor);
                 } else {
@@ -314,17 +337,26 @@ impl Editor {
         }
         let vertical = matches!(motion, Motion::Up | Motion::Down | Motion::Lines(_));
         if vertical {
-            let want = self.want.unwrap_or_else(|| self.chars_before(self.cursor));
-            self.cursor = self.vertical(motion, want);
+            let want = self.want.unwrap_or_else(|| self.columns_before_cursor());
+            (self.cursor, self.next_upstream) = self.vertical(motion, want);
             self.want = Some(want);
         } else {
             self.cursor = match motion {
                 Motion::Left => self.before(self.cursor),
-                Motion::Right => self.after(self.cursor),
+                Motion::Right => {
+                    // arriving at a break from the left is arriving at the end of the row
+                    let at = self.after(self.cursor);
+                    self.next_upstream = at.line == self.cursor.line && self.breaks_of(at.line).contains(&at.col);
+                    at
+                }
                 Motion::WordLeft => self.word_before(self.cursor),
                 Motion::WordRight => self.word_after(self.cursor),
-                Motion::LineStart => Position::new(self.cursor.line, self.visual_row(self.cursor).1.start),
-                Motion::LineEnd => Position::new(self.cursor.line, self.row_end(self.cursor)),
+                Motion::LineStart => Position::new(self.cursor.line, self.cursor_row_parts().1.start),
+                Motion::LineEnd => {
+                    let (sub, row) = self.cursor_row_parts();
+                    self.next_upstream = sub < self.breaks_of(self.cursor.line).len();
+                    Position::new(self.cursor.line, row.end)
+                }
                 Motion::DocStart => Position::default(),
                 Motion::DocEnd => self.doc.end(),
                 Motion::Up | Motion::Down | Motion::Lines(_) => unreachable!(),
@@ -336,7 +368,7 @@ impl Editor {
         }
     }
 
-    fn vertical(&self, motion: Motion, want: usize) -> Position {
+    fn vertical(&self, motion: Motion, want: usize) -> (Position, bool) {
         let last = self.doc.line_count() - 1;
         let delta = match motion {
             Motion::Up => -1,
@@ -345,14 +377,14 @@ impl Editor {
             _ => 0,
         };
         // Past either end of the document, the cursor goes to the end of that line.
-        let (mut line, mut sub) = (self.cursor.line, self.visual_row(self.cursor).0);
+        let (mut line, mut sub) = (self.cursor.line, self.cursor_row_parts().0);
         if self.wrap.is_none() {
             let target = self.cursor.line as isize + delta;
             if target < 0 {
-                return Position::default();
+                return (Position::default(), false);
             }
             if target as usize > last {
-                return self.doc.end();
+                return (self.doc.end(), false);
             }
             line = target as usize;
         } else {
@@ -364,7 +396,7 @@ impl Editor {
                     } else if line < last {
                         (line, sub) = (line + 1, 0);
                     } else {
-                        return self.doc.end();
+                        return (self.doc.end(), false);
                     }
                 } else if sub > 0 {
                     sub -= 1;
@@ -372,7 +404,7 @@ impl Editor {
                     line -= 1;
                     sub = self.breaks_of(line).len();
                 } else {
-                    return Position::default();
+                    return (Position::default(), false);
                 }
             }
         }
@@ -381,7 +413,9 @@ impl Editor {
         let start = if sub == 0 { 0 } else { cuts[sub - 1] };
         let end = cuts.get(sub).copied().unwrap_or(text.len());
         let row = &text[start..end];
-        Position::new(line, start + place(row, want, sub < cuts.len()))
+        let at = place(row, want);
+        // reaching the end of a row that wraps on is standing at its end, not at the next row's start
+        (Position::new(line, start + at), sub < cuts.len() && at == row.len())
     }
 
     /// Where the rows of a line after the first begin; empty if it does not wrap.
@@ -398,18 +432,26 @@ impl Editor {
         (sub, start..cuts.get(sub).copied().unwrap_or(self.line(at.line).len()))
     }
 
-    fn row_end(&self, at: Position) -> usize {
-        let (sub, row) = self.visual_row(at);
-        wrap::row_end(self.line(at.line), row, sub == self.breaks_of(at.line).len())
+    /// The row the cursor is drawn in. Where it stands at a break it is the one that starts there,
+    /// unless it was put at the end of the row before.
+    fn cursor_row_parts(&self) -> (usize, Range<usize>) {
+        let (sub, row) = self.visual_row(self.cursor);
+        if self.upstream && sub > 0 && self.cursor.col == row.start {
+            let cuts = self.breaks_of(self.cursor.line);
+            let start = if sub == 1 { 0 } else { cuts[sub - 2] };
+            return (sub - 1, start..row.start);
+        }
+        (sub, row)
     }
 
     fn line(&self, index: usize) -> &str {
         self.doc.line(index).unwrap_or("")
     }
 
-    fn chars_before(&self, at: Position) -> usize {
-        let start = self.visual_row(at).1.start;
-        width::columns(&self.line(at.line)[start..at.col])
+    /// How many columns into its row the cursor is.
+    fn columns_before_cursor(&self) -> usize {
+        let start = self.cursor_row_parts().1.start;
+        width::columns(&self.line(self.cursor.line)[start..self.cursor.col])
     }
 
     /// The position one character back (a whole grapheme cluster: a letter with its accents, an emoji
@@ -519,10 +561,8 @@ impl Editor {
 }
 
 /// The byte of `row` a vertical move lands on when it wants to be `want` columns in: the last place
-/// that is not past that column, so a wide character the column falls inside is not stepped over. A row
-/// that wraps on has no place of its own at its end (that is the next row's start), so there the move
-/// stops before its last character.
-fn place(row: &str, want: usize, wraps_on: bool) -> usize {
+/// that is not past that column, so a wide character the column falls inside is not stepped over.
+fn place(row: &str, want: usize) -> usize {
     let mut used = 0;
     for (at, cluster) in row.grapheme_indices(true) {
         let next = used + width::grapheme(cluster);
@@ -531,10 +571,7 @@ fn place(row: &str, want: usize, wraps_on: bool) -> usize {
         }
         used = next;
     }
-    match row.grapheme_indices(true).next_back() {
-        Some((last, _)) if wraps_on => last,
-        _ => row.len(),
-    }
+    row.len()
 }
 
 /// Notes in `dirty` that the lines `lo..=hi` changed.
@@ -580,6 +617,7 @@ mod tests {
         e.perform(Action::Click {
             at: Position::new(line, col),
             extend: false,
+            upstream: false,
         });
     }
 
@@ -886,6 +924,7 @@ mod tests {
         e.perform(Action::Click {
             at: Position::new(0, 5),
             extend: true,
+            upstream: false,
         });
         assert_eq!(e.selected_text().as_deref(), Some("cde"));
     }
@@ -1334,16 +1373,13 @@ mod tests {
     }
 
     #[test]
-    fn a_vertical_move_never_lands_on_the_break_where_the_next_row_starts() {
+    fn a_vertical_move_into_a_short_row_lands_at_its_end_drawn_on_that_row() {
         // rows: "aaa bbb " | "ccc " | "dddddd"; the second ends at byte 12, which is the third's start
         let mut e = wrapped("aaa bbb ccc dddddd", 7);
         at(&mut e, 0, 18);
         mv(&mut e, Motion::Up);
-        assert_eq!(
-            cursor(&e),
-            (0, 11),
-            "before the hanging space, still on the row it came up to"
-        );
+        assert_eq!(cursor(&e), (0, 12));
+        assert_eq!(e.cursor_row(), 1, "the row it came up to, not the one it left");
     }
 
     #[test]
@@ -1369,11 +1405,20 @@ mod tests {
         mv(&mut e, Motion::LineEnd);
         assert_eq!(
             cursor(&e),
-            (0, 7),
-            "before the space that hangs, so it stays on the row"
+            (0, 8),
+            "after the space that hangs: the end of what the row shows"
+        );
+        assert_eq!(
+            e.cursor_row(),
+            0,
+            "and it is drawn there, not at the start of the next row"
         );
         mv(&mut e, Motion::LineStart);
-        assert_eq!(cursor(&e), (0, 0));
+        assert_eq!(
+            cursor(&e),
+            (0, 0),
+            "Home from the end of a row is the start of that row"
+        );
     }
 
     #[test]
@@ -1511,5 +1556,163 @@ mod tests {
         at(&mut e, 0, 6); // after 日本: four columns
         mv(&mut e, Motion::Down);
         assert_eq!(cursor(&e), (0, 18), "four columns is all of the short last row");
+    }
+
+    #[test]
+    fn a_position_at_a_break_is_drawn_at_the_start_of_the_next_row_unless_asked_otherwise() {
+        let mut e = wrapped(SENTENCE, 7);
+        at(&mut e, 0, 8);
+        assert_eq!(e.cursor_row(), 1);
+        e.perform(Action::Click {
+            at: Position::new(0, 8),
+            extend: false,
+            upstream: true,
+        });
+        assert_eq!(cursor(&e), (0, 8), "the same position");
+        assert_eq!(e.cursor_row(), 0, "drawn at the end of the row before");
+    }
+
+    #[test]
+    fn the_affinity_means_nothing_away_from_a_break() {
+        let mut e = wrapped(SENTENCE, 7);
+        e.perform(Action::Click {
+            at: Position::new(0, 3),
+            extend: false,
+            upstream: true,
+        });
+        assert_eq!(e.cursor_row(), 0);
+        e.perform(Action::Click {
+            at: Position::new(0, 10),
+            extend: false,
+            upstream: true,
+        });
+        assert_eq!(e.cursor_row(), 1);
+    }
+
+    #[test]
+    fn end_on_the_last_row_is_the_end_of_the_line_and_drawn_on_that_row() {
+        let mut e = wrapped(SENTENCE, 7);
+        at(&mut e, 0, 10);
+        mv(&mut e, Motion::LineEnd);
+        assert_eq!((cursor(&e), e.cursor_row()), ((0, 15), 1));
+    }
+
+    #[test]
+    fn typing_after_end_adds_to_the_end_of_what_the_row_shows() {
+        let mut e = wrapped("abcdefgh", 4); // rows "abcd" | "efgh": a hard cut, no space
+        at(&mut e, 0, 1);
+        mv(&mut e, Motion::LineEnd);
+        assert_eq!((cursor(&e), e.cursor_row()), ((0, 4), 0));
+        e.perform(Action::Insert('X'));
+        assert_eq!(text(&e), "abcdXefgh");
+        assert_eq!(cursor(&e), (0, 5));
+    }
+
+    #[test]
+    fn backspace_after_end_removes_the_last_character_of_the_row() {
+        let mut e = wrapped(SENTENCE, 7);
+        at(&mut e, 0, 2);
+        mv(&mut e, Motion::LineEnd);
+        e.perform(Action::Backspace);
+        assert_eq!(text(&e), "aaa bbbccc ddd", "the hanging space");
+    }
+
+    #[test]
+    fn right_arrow_reaches_the_end_of_a_row_before_entering_the_next() {
+        let mut e = wrapped("abcdefgh", 4);
+        at(&mut e, 0, 3);
+        mv(&mut e, Motion::Right);
+        assert_eq!(
+            (cursor(&e), e.cursor_row()),
+            ((0, 4), 0),
+            "after d, still on the first row"
+        );
+        mv(&mut e, Motion::Right);
+        assert_eq!((cursor(&e), e.cursor_row()), ((0, 5), 1), "after e, on the second");
+    }
+
+    #[test]
+    fn left_arrow_from_inside_the_next_row_shows_its_start_then_goes_back_a_character() {
+        let mut e = wrapped("abcdefgh", 4);
+        at(&mut e, 0, 5);
+        mv(&mut e, Motion::Left);
+        assert_eq!(
+            (cursor(&e), e.cursor_row()),
+            ((0, 4), 1),
+            "before e: the start of the second row"
+        );
+        mv(&mut e, Motion::Left);
+        assert_eq!((cursor(&e), e.cursor_row()), ((0, 3), 0));
+    }
+
+    #[test]
+    fn every_place_on_a_wrapped_line_can_be_reached_with_the_arrows() {
+        // walking right visits each byte position once, and the row never goes backwards
+        let mut e = wrapped("abcdefghijkl", 4);
+        let mut last_row = 0;
+        let mut seen = vec![cursor(&e).1];
+        for _ in 0..12 {
+            mv(&mut e, Motion::Right);
+            assert!(e.cursor_row() >= last_row);
+            last_row = e.cursor_row();
+            seen.push(cursor(&e).1);
+        }
+        assert_eq!(seen, (0..=12).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn home_from_the_end_of_a_row_goes_to_the_start_of_that_row() {
+        let mut e = wrapped("abcdefgh", 4);
+        at(&mut e, 0, 6);
+        mv(&mut e, Motion::LineStart);
+        mv(&mut e, Motion::LineEnd);
+        assert_eq!(cursor(&e), (0, 8));
+        e.perform(Action::Move {
+            motion: Motion::Up,
+            select: false,
+        });
+        assert_eq!(
+            (cursor(&e), e.cursor_row()),
+            ((0, 4), 0),
+            "up from the end of the last row: its first row end"
+        );
+        mv(&mut e, Motion::LineStart);
+        assert_eq!(cursor(&e), (0, 0));
+    }
+
+    #[test]
+    fn any_other_action_ends_the_affinity() {
+        let mut e = wrapped("abcdefgh", 4);
+        at(&mut e, 0, 1);
+        mv(&mut e, Motion::LineEnd);
+        assert_eq!(e.cursor_row(), 0);
+        at(&mut e, 0, 4);
+        assert_eq!(
+            e.cursor_row(),
+            1,
+            "a plain click at the break is the start of the next row"
+        );
+        mv(&mut e, Motion::LineEnd);
+        undo(&mut e);
+        e.perform(Action::SelectAll);
+        assert_ne!(e.cursor_row(), 0);
+    }
+
+    #[test]
+    fn a_vertical_move_from_the_end_of_a_row_starts_from_that_row() {
+        let mut e = wrapped(SENTENCE, 7);
+        at(&mut e, 0, 2);
+        mv(&mut e, Motion::LineEnd); // (0, 8), drawn on row 0
+        mv(&mut e, Motion::Down);
+        assert_eq!(e.cursor_row(), 1, "down from row 0 is row 1");
+    }
+
+    #[test]
+    fn the_affinity_does_not_end_a_run_of_typing_or_the_composition_when_the_width_is_told() {
+        let mut e = wrapped("abcdefgh", 4);
+        at(&mut e, 0, 1);
+        mv(&mut e, Motion::LineEnd);
+        e.perform(Action::Wrap(Some(4)));
+        assert_eq!(e.cursor_row(), 0, "telling the same width changes nothing");
     }
 }
