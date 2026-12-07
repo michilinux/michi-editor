@@ -8,4 +8,4 @@ pub mod widget;
 
 pub use document::{Document, Position};
 pub use editor::{Action, Editor, Motion};
-pub use widget::{CodeView, stats};
+pub use widget::{CodeView, Style, stats};

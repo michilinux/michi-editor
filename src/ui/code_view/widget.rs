@@ -1,4 +1,5 @@
-//! Draws a `Document` one `Paragraph` per logical line, creating only the ones near the viewport.
+//! Draws an `Editor` one `Paragraph` per logical line, creating only the ones near the viewport, and
+//! turns key presses and mouse events into `Action`s.
 //!
 //! The widget is as tall and as wide as the whole document and sits inside iced's `scrollable`, which
 //! keeps owning scrolling. What makes it cheap is `draw`: it receives the visible part of itself
@@ -7,24 +8,31 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
 
+use iced::advanced::clipboard::{self, Clipboard};
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer;
-use iced::advanced::text::{self, Paragraph, Text};
+use iced::advanced::text::{self, Hit, Paragraph, Text};
 use iced::advanced::widget::{Tree, tree};
-use iced::advanced::{Widget, mouse};
+use iced::advanced::{Shell, Widget, mouse};
+use iced::keyboard::{self, Key, Modifiers, key::Named};
 use iced::widget::text::{Shaping, Wrapping};
-use iced::{Element, Font, Length, Pixels, Point, Rectangle, Size, alignment};
+use iced::{Color, Element, Event, Font, Length, Pixels, Point, Rectangle, Size, alignment};
 
-use super::document::Document;
+use super::document::Position;
+use super::editor::{Action, Editor, Motion};
 
 /// Rows kept ready above and below the visible ones.
 pub const MARGIN: usize = 20;
 /// Left and top padding of the text.
 pub const PAD: f32 = 12.0;
+const CURSOR_WIDTH: f32 = 2.0;
+const TAB: usize = 4;
 
 /// Counters for the performance measurements; nothing in the widget reads them.
 pub mod stats {
@@ -37,15 +45,27 @@ pub mod stats {
     pub static LAYOUTS: AtomicU64 = AtomicU64::new(0);
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct Style {
+    pub cursor: Color,
+    pub selection: Color,
+}
+
 /// The paragraphs of the rows near the viewport, by line index. It holds at most the visible rows
 /// plus `MARGIN` on each side because `retain` runs on every draw and drops the rest, which drops
 /// each `Paragraph` and its cosmic-text buffer with it.
 ///
-/// Keyed by line index for now. An edit that inserts or removes a line shifts every index after it,
-/// so editing will call `invalidate_from(first_changed_line)` (below), which is why the cache is
-/// behind a method and not a bare map.
+/// Each entry remembers a hash of the text it was built from. A line that was edited, or that moved
+/// to another index because lines were inserted or removed above it, no longer matches its entry and
+/// is built again, so no edit needs to tell the cache what it touched.
 struct Cache<P> {
-    rows: HashMap<usize, P>,
+    rows: HashMap<usize, (u64, P)>,
+}
+
+fn fingerprint(text: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
 }
 
 impl<P> Cache<P> {
@@ -57,17 +77,22 @@ impl<P> Cache<P> {
         self.rows.retain(|i, _| keep.contains(i));
     }
 
-    fn get_or_create(&mut self, index: usize, create: impl FnOnce() -> P) -> &P {
-        self.rows.entry(index).or_insert_with(|| {
-            stats::CREATED.fetch_add(1, Relaxed);
-            create()
-        })
-    }
-
-    /// Forgets every row from `first` on, which is what a line insertion or removal at `first` needs.
-    #[allow(dead_code)]
-    fn invalidate_from(&mut self, first: usize) {
-        self.rows.retain(|i, _| *i < first);
+    fn get_or_create(&mut self, index: usize, fingerprint: u64, create: impl FnOnce() -> P) -> &P {
+        let slot = match self.rows.entry(index) {
+            Entry::Occupied(entry) => {
+                let slot = entry.into_mut();
+                if slot.0 != fingerprint {
+                    stats::CREATED.fetch_add(1, Relaxed);
+                    *slot = (fingerprint, create());
+                }
+                slot
+            }
+            Entry::Vacant(entry) => {
+                stats::CREATED.fetch_add(1, Relaxed);
+                entry.insert((fingerprint, create()))
+            }
+        };
+        &slot.1
     }
 
     fn len(&self) -> usize {
@@ -87,22 +112,35 @@ struct State<P> {
     cache: RefCell<Cache<P>>,
     /// Width of one column of the monospace font, measured once.
     column: Cell<f32>,
+    dragging: Cell<bool>,
+    modifiers: Cell<Modifiers>,
 }
 
-pub struct CodeView<'a> {
-    document: &'a Document,
+pub struct CodeView<'a, Message> {
+    editor: &'a Editor,
+    on_action: Box<dyn Fn(Action) -> Message + 'a>,
     font: Font,
     size: Pixels,
     line_height: f32,
+    style: Style,
 }
 
-impl<'a> CodeView<'a> {
-    pub fn new(document: &'a Document, font: Font, size: impl Into<Pixels>, line_height: f32) -> Self {
+impl<'a, Message> CodeView<'a, Message> {
+    pub fn new(
+        editor: &'a Editor,
+        font: Font,
+        size: impl Into<Pixels>,
+        line_height: f32,
+        style: Style,
+        on_action: impl Fn(Action) -> Message + 'a,
+    ) -> Self {
         CodeView {
-            document,
+            editor,
+            on_action: Box::new(on_action),
             font,
             size: size.into(),
             line_height,
+            style,
         }
     }
 
@@ -119,9 +157,79 @@ impl<'a> CodeView<'a> {
             wrapping: Wrapping::None,
         }
     }
+
+    fn paragraph<P: Paragraph<Font = Font>>(&self, line: &str, column: f32) -> P {
+        P::with_text(self.text(line, (line.chars().count() as f32 + 1.0) * column))
+    }
+
+    /// Where, in document terms, a point in the widget's coordinates falls. Uses the cached paragraph
+    /// of the row when there is one (every visible row has), and a throwaway one otherwise.
+    fn position_at<P: Paragraph<Font = Font>>(&self, state: &State<P>, bounds: Rectangle, point: Point) -> Position {
+        let doc = self.editor.document();
+        let row = ((point.y - bounds.y - PAD) / self.line_height).floor();
+        let line = (row.max(0.0) as usize).min(doc.line_count() - 1);
+        let text = doc.line(line).unwrap_or("");
+        let local = Point::new(point.x - bounds.x - PAD, self.line_height / 2.0);
+        let hit = match state.cache.borrow().rows.get(&line) {
+            Some((_, paragraph)) => paragraph.hit_test(local),
+            None => self.paragraph::<P>(text, state.column.get()).hit_test(local),
+        };
+        let col = match hit {
+            Some(Hit::CharOffset(i)) => i,
+            None if local.x < 0.0 => 0,
+            None => text.len(),
+        };
+        doc.clamp(Position::new(line, col))
+    }
 }
 
-impl<Message, Theme, Renderer> Widget<Message, Theme, Renderer> for CodeView<'_>
+/// What a key press asks for. Copying and pasting need the clipboard, which only the widget has.
+#[derive(Debug, PartialEq)]
+enum Keys {
+    Actions(Vec<Action>),
+    Copy,
+    Cut,
+    Paste,
+    Ignore,
+}
+
+/// The editing meaning of a key press. `page` is how many lines a PageUp or PageDown moves.
+fn keys(key: &Key, modifiers: Modifiers, text: Option<&str>, page: isize) -> Keys {
+    let select = modifiers.shift();
+    let word = modifiers.command();
+    let motion = |m| Keys::Actions(vec![Action::Move { motion: m, select }]);
+    let one = |a| Keys::Actions(vec![a]);
+    match key.as_ref() {
+        Key::Named(Named::ArrowLeft) => motion(if word { Motion::WordLeft } else { Motion::Left }),
+        Key::Named(Named::ArrowRight) => motion(if word { Motion::WordRight } else { Motion::Right }),
+        Key::Named(Named::ArrowUp) => motion(Motion::Up),
+        Key::Named(Named::ArrowDown) => motion(Motion::Down),
+        Key::Named(Named::Home) => motion(if word { Motion::DocStart } else { Motion::LineStart }),
+        Key::Named(Named::End) => motion(if word { Motion::DocEnd } else { Motion::LineEnd }),
+        Key::Named(Named::PageUp) => motion(Motion::Lines(-page)),
+        Key::Named(Named::PageDown) => motion(Motion::Lines(page)),
+        Key::Named(Named::Backspace) => one(if word { Action::BackspaceWord } else { Action::Backspace }),
+        Key::Named(Named::Delete) => one(if word { Action::DeleteWord } else { Action::Delete }),
+        Key::Named(Named::Enter) => one(Action::Enter),
+        Key::Named(Named::Tab) => Keys::Actions(vec![Action::Insert(' '); TAB]),
+        Key::Character(c) if modifiers.command() => match c.to_ascii_lowercase().as_str() {
+            "a" => one(Action::SelectAll),
+            "c" => Keys::Copy,
+            "x" => Keys::Cut,
+            "v" => Keys::Paste,
+            _ => Keys::Ignore,
+        },
+        _ if modifiers.command() || modifiers.alt() => Keys::Ignore,
+        _ => match text {
+            Some(t) if t.chars().any(|c| !c.is_control()) => {
+                Keys::Actions(t.chars().filter(|c| !c.is_control()).map(Action::Insert).collect())
+            }
+            _ => Keys::Ignore,
+        },
+    }
+}
+
+impl<Message, Theme, Renderer> Widget<Message, Theme, Renderer> for CodeView<'_, Message>
 where
     Renderer: text::Renderer<Font = Font>,
 {
@@ -133,6 +241,8 @@ where
         tree::State::new(State::<Renderer::Paragraph> {
             cache: RefCell::new(Cache::new()),
             column: Cell::new(0.0),
+            dragging: Cell::new(false),
+            modifiers: Cell::new(Modifiers::default()),
         })
     }
 
@@ -149,10 +259,93 @@ where
         }
         // Logical lines and visual rows are the same thing in this prototype (no wrapping), so the
         // size is lines x line height by longest line x column width.
-        let rows = self.document.line_count();
-        let width = 2.0 * PAD + (self.document.longest_line_chars() as f32 + 1.0) * state.column.get();
-        let height = 2.0 * PAD + rows as f32 * self.line_height;
+        let doc = self.editor.document();
+        let width = 2.0 * PAD + (doc.longest_line_chars() as f32 + 1.0) * state.column.get();
+        let height = 2.0 * PAD + doc.line_count() as f32 * self.line_height;
         layout::Node::new(Size::new(width, height))
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        _renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        let state = tree.state.downcast_ref::<State<Renderer::Paragraph>>();
+        let bounds = layout.bounds();
+        match event {
+            Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => state.modifiers.set(*m),
+            Event::Keyboard(keyboard::Event::KeyPressed {
+                key, modifiers, text, ..
+            }) => {
+                let page = ((viewport.height / self.line_height) as isize - 1).max(1);
+                let actions = match keys(key, *modifiers, text.as_deref(), page) {
+                    Keys::Ignore => return,
+                    Keys::Actions(actions) => actions,
+                    outcome @ (Keys::Copy | Keys::Cut) => {
+                        if let Some(selected) = self.editor.selected_text() {
+                            clipboard.write(clipboard::Kind::Standard, selected);
+                        }
+                        // Backspace on a selection removes it, and does nothing without one.
+                        if outcome == Keys::Cut {
+                            vec![Action::Backspace]
+                        } else {
+                            vec![]
+                        }
+                    }
+                    Keys::Paste => match clipboard.read(clipboard::Kind::Standard) {
+                        Some(text) => vec![Action::Paste(text)],
+                        None => return,
+                    },
+                };
+                for action in actions {
+                    shell.publish((self.on_action)(action));
+                }
+                shell.capture_event();
+                shell.request_redraw();
+            }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                if let Some(point) = cursor.position_over(bounds) {
+                    let at = self.position_at(state, bounds, point);
+                    state.dragging.set(true);
+                    shell.publish((self.on_action)(Action::Click {
+                        at,
+                        extend: state.modifiers.get().shift(),
+                    }));
+                    shell.capture_event();
+                    shell.request_redraw();
+                }
+            }
+            Event::Mouse(mouse::Event::CursorMoved { .. }) if state.dragging.get() => {
+                if let Some(point) = cursor.position() {
+                    let at = self.position_at(state, bounds, point);
+                    shell.publish((self.on_action)(Action::Drag(at)));
+                    shell.request_redraw();
+                }
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => state.dragging.set(false),
+            _ => {}
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        _tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        _viewport: &Rectangle,
+        _renderer: &Renderer,
+    ) -> mouse::Interaction {
+        if cursor.is_over(layout.bounds()) {
+            mouse::Interaction::Text
+        } else {
+            mouse::Interaction::None
+        }
     }
 
     fn draw(
@@ -172,7 +365,8 @@ where
         };
         let state = tree.state.downcast_ref::<State<Renderer::Paragraph>>();
         let column = state.column.get();
-        let rows = self.document.line_count();
+        let doc = self.editor.document();
+        let rows = doc.line_count();
 
         let (first, last) = visible_rows(
             visible.y - bounds.y - PAD,
@@ -185,20 +379,70 @@ where
         let mut cache = state.cache.borrow_mut();
         cache.retain(keep.clone());
         // The margin rows are created too, so scrolling by a few lines finds them ready.
-        for index in keep.clone() {
-            let Some(line) = self.document.line(index) else { break };
-            let width = (line.chars().count() as f32 + 1.0) * column;
-            cache.get_or_create(index, || {
-                <Renderer::Paragraph as Paragraph>::with_text(self.text(line, width))
-            });
+        for index in keep {
+            let Some(line) = doc.line(index) else { break };
+            cache.get_or_create(index, fingerprint(line), || self.paragraph(line, column));
         }
         stats::PEAK_LIVE.fetch_max(cache.len(), Relaxed);
 
-        for index in first..last {
-            if let Some(paragraph) = cache.rows.get(&index) {
-                let position = Point::new(bounds.x + PAD, bounds.y + PAD + index as f32 * self.line_height);
-                renderer.fill_paragraph(paragraph, position, style.text_color, visible);
+        // Where, from the left of the text, the character at `byte` starts. The paragraph counts in
+        // grapheme clusters; characters are the same thing except for combining marks and emoji
+        // sequences, where the cursor lands a little off.
+        let x_of = |index: usize, byte: usize| -> f32 {
+            let (Some(line), Some((_, paragraph))) = (doc.line(index), cache.rows.get(&index)) else {
+                return 0.0;
+            };
+            let chars = line[..byte.min(line.len())].chars().count();
+            paragraph.grapheme_position(0, chars).map_or(0.0, |p| p.x)
+        };
+        let origin = |index: usize| Point::new(bounds.x + PAD, bounds.y + PAD + index as f32 * self.line_height);
+
+        if let Some((start, end)) = self.editor.selection() {
+            for index in first.max(start.line)..last.min(end.line + 1) {
+                let from = if index == start.line { start.col } else { 0 };
+                let to = if index == end.line {
+                    end.col
+                } else {
+                    doc.line(index).map_or(0, str::len)
+                };
+                let x0 = x_of(index, from);
+                // a line break inside the selection is drawn as one more column
+                let x1 = x_of(index, to) + if index < end.line { column } else { 0.0 };
+                if x1 > x0 {
+                    let top_left = origin(index);
+                    renderer.fill_quad(
+                        renderer::Quad {
+                            bounds: Rectangle::new(
+                                Point::new(top_left.x + x0, top_left.y),
+                                Size::new(x1 - x0, self.line_height),
+                            ),
+                            ..renderer::Quad::default()
+                        },
+                        self.style.selection,
+                    );
+                }
             }
+        }
+
+        for index in first..last {
+            if let Some((_, paragraph)) = cache.rows.get(&index) {
+                renderer.fill_paragraph(paragraph, origin(index), style.text_color, visible);
+            }
+        }
+
+        let at = self.editor.cursor();
+        if (first..last).contains(&at.line) {
+            let top_left = origin(at.line);
+            renderer.fill_quad(
+                renderer::Quad {
+                    bounds: Rectangle::new(
+                        Point::new(top_left.x + x_of(at.line, at.col), top_left.y),
+                        Size::new(CURSOR_WIDTH, self.line_height),
+                    ),
+                    ..renderer::Quad::default()
+                },
+                self.style.cursor,
+            );
         }
 
         let ns = started.elapsed().as_nanos() as u64;
@@ -208,13 +452,13 @@ where
     }
 }
 
-impl<'a, Message, Theme, Renderer> From<CodeView<'a>> for Element<'a, Message, Theme, Renderer>
+impl<'a, Message, Theme, Renderer> From<CodeView<'a, Message>> for Element<'a, Message, Theme, Renderer>
 where
     Renderer: text::Renderer<Font = Font> + 'a,
     Message: 'a,
     Theme: 'a,
 {
-    fn from(view: CodeView<'a>) -> Self {
+    fn from(view: CodeView<'a, Message>) -> Self {
         Element::new(view)
     }
 }
@@ -242,7 +486,7 @@ mod tests {
     fn retain_drops_the_rows_outside_the_range() {
         let mut cache = Cache::new();
         for i in 0..10 {
-            cache.get_or_create(i, || i);
+            cache.get_or_create(i, 0, || i);
         }
         cache.retain(3..6);
         assert_eq!(cache.len(), 3);
@@ -250,13 +494,117 @@ mod tests {
     }
 
     #[test]
-    fn invalidating_from_a_line_keeps_only_the_rows_before_it() {
+    fn a_row_whose_text_changed_is_built_again_and_one_that_did_not_is_kept() {
         let mut cache = Cache::new();
-        for i in 0..10 {
-            cache.get_or_create(i, || i);
-        }
-        cache.invalidate_from(4);
-        assert_eq!(cache.len(), 4);
-        assert!(cache.rows.contains_key(&3) && !cache.rows.contains_key(&4));
+        cache.get_or_create(0, fingerprint("a"), || "first");
+        assert_eq!(*cache.get_or_create(0, fingerprint("a"), || "again"), "first");
+        assert_eq!(*cache.get_or_create(0, fingerprint("b"), || "again"), "again");
+    }
+
+    fn press(key: Key, modifiers: Modifiers, text: Option<&str>) -> Keys {
+        keys(&key, modifiers, text, 10)
+    }
+
+    fn named(n: Named) -> Key {
+        Key::Named(n)
+    }
+
+    fn mv(motion: Motion, select: bool) -> Keys {
+        Keys::Actions(vec![Action::Move { motion, select }])
+    }
+
+    #[test]
+    fn arrows_move_and_shift_selects() {
+        assert_eq!(
+            press(named(Named::ArrowLeft), Modifiers::empty(), None),
+            mv(Motion::Left, false)
+        );
+        assert_eq!(
+            press(named(Named::ArrowDown), Modifiers::SHIFT, None),
+            mv(Motion::Down, true)
+        );
+    }
+
+    #[test]
+    fn control_turns_arrows_and_home_end_into_word_and_document_moves() {
+        let ctrl = Modifiers::CTRL;
+        assert_eq!(
+            press(named(Named::ArrowRight), ctrl, None),
+            mv(Motion::WordRight, false)
+        );
+        assert_eq!(press(named(Named::Home), ctrl, None), mv(Motion::DocStart, false));
+        assert_eq!(
+            press(named(Named::End), ctrl | Modifiers::SHIFT, None),
+            mv(Motion::DocEnd, true)
+        );
+        assert_eq!(
+            press(named(Named::End), Modifiers::empty(), None),
+            mv(Motion::LineEnd, false)
+        );
+    }
+
+    #[test]
+    fn page_keys_move_by_the_page_size() {
+        assert_eq!(
+            press(named(Named::PageDown), Modifiers::empty(), None),
+            mv(Motion::Lines(10), false)
+        );
+        assert_eq!(
+            press(named(Named::PageUp), Modifiers::empty(), None),
+            mv(Motion::Lines(-10), false)
+        );
+    }
+
+    #[test]
+    fn deleting_keys() {
+        assert_eq!(
+            press(named(Named::Backspace), Modifiers::empty(), None),
+            Keys::Actions(vec![Action::Backspace])
+        );
+        assert_eq!(
+            press(named(Named::Delete), Modifiers::CTRL, None),
+            Keys::Actions(vec![Action::DeleteWord])
+        );
+    }
+
+    #[test]
+    fn tab_inserts_four_spaces() {
+        assert_eq!(
+            press(named(Named::Tab), Modifiers::empty(), Some("\t")),
+            Keys::Actions(vec![Action::Insert(' '); 4])
+        );
+    }
+
+    #[test]
+    fn typed_text_is_inserted_and_control_characters_are_not() {
+        assert_eq!(
+            press(Key::Character("ñ".into()), Modifiers::empty(), Some("ñ")),
+            Keys::Actions(vec![Action::Insert('ñ')])
+        );
+        assert_eq!(
+            press(Key::Character("a".into()), Modifiers::empty(), Some("\u{7f}")),
+            Keys::Ignore
+        );
+    }
+
+    #[test]
+    fn control_shortcuts() {
+        let ctrl = Modifiers::CTRL;
+        assert_eq!(
+            press(Key::Character("a".into()), ctrl, Some("a")),
+            Keys::Actions(vec![Action::SelectAll])
+        );
+        assert_eq!(press(Key::Character("c".into()), ctrl, Some("c")), Keys::Copy);
+        assert_eq!(press(Key::Character("x".into()), ctrl, Some("x")), Keys::Cut);
+        assert_eq!(press(Key::Character("v".into()), ctrl, Some("v")), Keys::Paste);
+        assert_eq!(press(Key::Character("z".into()), ctrl, Some("z")), Keys::Ignore);
+    }
+
+    #[test]
+    fn a_character_with_alt_held_is_not_typed() {
+        assert_eq!(
+            press(Key::Character("q".into()), Modifiers::ALT, Some("q")),
+            Keys::Ignore
+        );
     }
 }

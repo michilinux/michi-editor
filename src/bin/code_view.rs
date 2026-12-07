@@ -1,19 +1,23 @@
 //! Experiment: opens a file in the `CodeView` prototype.
-//!   code_view <file>                  look at it
-//!   code_view <file> --bench [lines]  scroll it end to end by `lines` per frame (default 100), print
-//!                                     memory at each stage and exit
+//!   code_view <file>                       edit it
+//!   code_view <file> --bench [lines]       scroll it end to end by `lines` per frame (default 100)
+//!   code_view <file> --bench-edit          type, split lines, select, delete and paste in bulk
+//! Both benchmarks print memory at each stage and exit.
 #[path = "../ui/code_view/mod.rs"]
 mod code_view;
 
+use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 
-use code_view::{CodeView, Document, stats};
+use code_view::widget::PAD;
+use code_view::{Action, CodeView, Document, Editor, Motion, Position, Style, stats};
 use iced::widget::{Id, column, scrollable, text};
-use iced::{Element, Font, Length, Subscription, Task, window};
-use std::sync::atomic::Ordering::Relaxed;
+use iced::{Color, Element, Font, Length, Size, Subscription, Task, Theme, window};
 
 const SIZE: f32 = 14.0;
 const LINE_HEIGHT: f32 = 20.0;
+/// Noto Sans Mono advances 0.6 em; the widget measures the real value, this only places the scroll.
+const COLUMN: f32 = SIZE * 0.6;
 
 fn mem(label: &str) {
     let get = |p: &str, k: &str| -> u64 {
@@ -25,7 +29,7 @@ fn mem(label: &str) {
             .unwrap_or(0)
     };
     println!(
-        "{label:<34} RSS={:>7} kB  Anon={:>7} kB  PSS={:>7} kB  created={:>7}  peak_live={:>4}",
+        "{label:<44} RSS={:>7} kB  Anon={:>7} kB  PSS={:>7} kB  created={:>7}  peak_live={:>4}",
         get("/proc/self/status", "VmRSS"),
         get("/proc/self/status", "RssAnon"),
         get("/proc/self/smaps_rollup", "Pss:"),
@@ -37,6 +41,8 @@ fn mem(label: &str) {
 #[derive(Debug, Clone)]
 enum Message {
     Frame(Instant),
+    Action(Action),
+    Scrolled(scrollable::Viewport),
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -56,10 +62,32 @@ struct Bench {
     sweep_started: Instant,
 }
 
+/// Bulk edits, one stage at a time, with the memory read after the next frame has drawn them.
+struct EditBench {
+    stage: usize,
+    tick: u32,
+    settled: bool,
+    whole_text: String,
+    started: Instant,
+    slowest_action: Duration,
+}
+
 struct App {
-    document: Document,
+    editor: Editor,
     started: Instant,
     bench: Option<Bench>,
+    edit_bench: Option<EditBench>,
+    /// Size and offset of the scrollable, as last seen or last asked for.
+    view: Size,
+    offset: scrollable::AbsoluteOffset,
+}
+
+fn apply(editor: &mut Editor, slowest: &mut Duration, actions: &mut dyn Iterator<Item = Action>) {
+    for action in actions {
+        let t = Instant::now();
+        editor.perform(action);
+        *slowest = (*slowest).max(t.elapsed());
+    }
 }
 
 fn id() -> Id {
@@ -67,25 +95,99 @@ fn id() -> Id {
 }
 
 impl App {
+    fn theme(&self) -> Theme {
+        Theme::Dark
+    }
+
     fn view(&self) -> Element<'_, Message> {
-        let view = CodeView::new(&self.document, Font::with_name("Noto Sans Mono"), SIZE, LINE_HEIGHT);
+        let style = Style {
+            cursor: Color::from_rgb8(0xFF, 0x9F, 0x43),
+            selection: Color::from_rgb8(0x52, 0x52, 0x53),
+        };
+        let view = CodeView::new(
+            &self.editor,
+            Font::with_name("Noto Sans Mono"),
+            SIZE,
+            LINE_HEIGHT,
+            style,
+            Message::Action,
+        );
+        let cursor = self.editor.cursor();
         column![
             scrollable(view)
                 .id(id())
+                .on_scroll(Message::Scrolled)
                 .direction(scrollable::Direction::Both {
                     vertical: scrollable::Scrollbar::new(),
                     horizontal: scrollable::Scrollbar::new()
                 })
                 .width(Length::Fill)
                 .height(Length::Fill),
-            text(format!("{} líneas", self.document.line_count())).size(12),
+            text(format!(
+                "{} líneas   Ln {}, Col {}",
+                self.editor.document().line_count(),
+                cursor.line + 1,
+                self.editor
+                    .document()
+                    .line(cursor.line)
+                    .map_or(0, |l| l[..cursor.col].chars().count())
+                    + 1
+            ))
+            .size(12),
         ]
         .into()
     }
 
+    /// Scrolls just enough to bring the cursor into view.
+    fn follow(&mut self) -> Task<Message> {
+        let at = self.editor.cursor();
+        let chars = self
+            .editor
+            .document()
+            .line(at.line)
+            .map_or(0, |l| l[..at.col].chars().count());
+        let (x, y) = (PAD + chars as f32 * COLUMN, PAD + at.line as f32 * LINE_HEIGHT);
+        let mut offset = self.offset;
+        if y < offset.y {
+            offset.y = y - PAD;
+        } else if y + LINE_HEIGHT + PAD > offset.y + self.view.height {
+            offset.y = y + LINE_HEIGHT + PAD - self.view.height;
+        }
+        if x - PAD < offset.x {
+            offset.x = (x - PAD).max(0.0);
+        } else if x + COLUMN + PAD > offset.x + self.view.width {
+            offset.x = x + COLUMN + PAD - self.view.width;
+        }
+        offset.y = offset.y.max(0.0);
+        if offset == self.offset {
+            return Task::none();
+        }
+        self.offset = offset;
+        iced::widget::operation::scroll_to(id(), offset)
+    }
+
     fn update(&mut self, message: Message) -> Task<Message> {
-        let Message::Frame(now) = message;
-        let height = self.document.line_count() as f32 * LINE_HEIGHT;
+        match message {
+            Message::Action(action) => {
+                self.editor.perform(action);
+                self.follow()
+            }
+            Message::Scrolled(viewport) => {
+                self.offset = viewport.absolute_offset();
+                self.view = viewport.bounds().size();
+                Task::none()
+            }
+            Message::Frame(now) => {
+                if self.edit_bench.is_some() {
+                    return self.edit_frame();
+                }
+                self.sweep_frame(now)
+            }
+        }
+    }
+
+    fn sweep_frame(&mut self, now: Instant) -> Task<Message> {
+        let height = self.editor.document().line_count() as f32 * LINE_HEIGHT;
         let Some(bench) = &mut self.bench else {
             return Task::none();
         };
@@ -153,8 +255,112 @@ impl App {
         }
     }
 
+    fn edit_frame(&mut self) -> Task<Message> {
+        let middle = self.editor.document().line_count() / 2;
+        let bench = self.edit_bench.as_mut().expect("checked by the caller");
+        let editor = &mut self.editor;
+        let mut slowest = bench.slowest_action;
+        if !bench.settled {
+            if self.started.elapsed() >= Duration::from_secs(5) {
+                mem("2 primer render + 5 s");
+                bench.settled = true;
+                bench.started = Instant::now();
+            }
+            return Task::none();
+        }
+        // Each stage runs for some frames, then one more frame draws the result before it is measured.
+        let (frames, label): (u32, &str) = match bench.stage {
+            0 => (20, "E1 tras escribir 2000 caracteres"),
+            1 => (20, "E2 tras 1000 saltos de línea"),
+            2 => (1, "E3 con 5000 líneas seleccionadas"),
+            3 => (1, "E4 tras copiar la selección"),
+            4 => (1, "E5 tras borrar la selección"),
+            5 => (1, "E6 tras seleccionar todo y copiar"),
+            6 => (1, "E7 tras pegar el documento entero"),
+            7 => (1, "E8 tras borrar todo (documento vacío)"),
+            _ => (1, "E9 tras pegar de nuevo el documento"),
+        };
+        if bench.tick == 0 {
+            match bench.stage {
+                0 => {
+                    bench.whole_text = editor.document().text();
+                    apply(
+                        editor,
+                        &mut slowest,
+                        &mut std::iter::once(Action::Click {
+                            at: Position::new(middle, 0),
+                            extend: false,
+                        }),
+                    );
+                }
+                2 => apply(
+                    editor,
+                    &mut slowest,
+                    &mut std::iter::once(Action::Move {
+                        motion: Motion::Lines(5000),
+                        select: true,
+                    }),
+                ),
+                3 => {
+                    let t = Instant::now();
+                    let copied = editor.selected_text().map_or(0, |s| s.len());
+                    println!("   copiar la selección ({copied} bytes): {:?}", t.elapsed());
+                }
+                4 => apply(editor, &mut slowest, &mut std::iter::once(Action::Backspace)),
+                5 => {
+                    apply(editor, &mut slowest, &mut std::iter::once(Action::SelectAll));
+                    let t = Instant::now();
+                    let copied = editor.selected_text().map_or(0, |s| s.len());
+                    println!("   copiar todo ({copied} bytes): {:?}", t.elapsed());
+                }
+                6 => {
+                    let text = std::mem::take(&mut bench.whole_text);
+                    let t = Instant::now();
+                    apply(editor, &mut slowest, &mut std::iter::once(Action::Paste(text.clone())));
+                    println!("   pegar todo el documento: {:?}", t.elapsed());
+                    bench.whole_text = text;
+                }
+                7 => apply(
+                    editor,
+                    &mut slowest,
+                    &mut [Action::SelectAll, Action::Backspace].into_iter(),
+                ),
+                _ => {
+                    let text = bench.whole_text.clone();
+                    let t = Instant::now();
+                    apply(editor, &mut slowest, &mut std::iter::once(Action::Paste(text)));
+                    println!("   pegar todo en un documento vacío: {:?}", t.elapsed());
+                }
+            }
+        }
+        match bench.stage {
+            0 if bench.tick < frames => apply(editor, &mut slowest, &mut std::iter::repeat_n(Action::Insert('x'), 100)),
+            1 if bench.tick < frames => apply(editor, &mut slowest, &mut std::iter::repeat_n(Action::Enter, 50)),
+            _ => {}
+        }
+        bench.slowest_action = slowest;
+        bench.tick += 1;
+        if bench.tick > frames {
+            mem(label);
+            bench.stage += 1;
+            bench.tick = 0;
+            if bench.stage > 8 {
+                let draws = stats::DRAWS.load(Relaxed).max(1);
+                println!(
+                    "acción más lenta: {:?} | draw: {} llamadas, media {:.0} us, max {:.0} us",
+                    slowest,
+                    draws,
+                    stats::DRAW_NS.load(Relaxed) as f64 / draws as f64 / 1000.0,
+                    stats::DRAW_NS_MAX.load(Relaxed) as f64 / 1000.0,
+                );
+                return iced::exit();
+            }
+        }
+        self.follow()
+    }
+
     fn subscription(&self) -> Subscription<Message> {
-        if self.bench.is_some() {
+        if self.bench.is_some() || self.edit_bench.is_some() {
             window::frames().map(Message::Frame)
         } else {
             Subscription::none()
@@ -166,19 +372,16 @@ fn main() -> iced::Result {
     let args: Vec<String> = std::env::args().collect();
     let path = args
         .get(1)
-        .expect("usage: code_view <file> [--bench [lines per frame]]")
+        .expect("usage: code_view <file> [--bench [lines per frame] | --bench-edit]")
         .clone();
     let started = Instant::now();
     let document = Document::load(std::path::Path::new(&path)).expect("cannot read the file");
     println!("apertura (lectura + partido en líneas): {:?}", started.elapsed());
     mem("1 abierto (antes del primer render)");
+    let sweeps = args.iter().position(|a| a == "--bench");
     let make_bench = move || {
-        args.iter().any(|a| a == "--bench").then(|| Bench {
-            lines_per_frame: args
-                .iter()
-                .position(|a| a == "--bench")
-                .and_then(|i| args.get(i + 1)?.parse().ok())
-                .unwrap_or(100.0),
+        sweeps.map(|i| Bench {
+            lines_per_frame: args.get(i + 1).and_then(|n| n.parse().ok()).unwrap_or(100.0),
             phase: Phase::Settle,
             y: 0.0,
             sweeps_done: 0,
@@ -187,13 +390,24 @@ fn main() -> iced::Result {
             sweep_started: Instant::now(),
         })
     };
+    let edit = std::env::args().any(|a| a == "--bench-edit");
     iced::application(
         move || {
             (
                 App {
-                    document: document.clone(),
+                    editor: Editor::new(document.clone()),
                     started: Instant::now(),
                     bench: make_bench(),
+                    edit_bench: edit.then(|| EditBench {
+                        stage: 0,
+                        tick: 0,
+                        settled: false,
+                        whole_text: String::new(),
+                        started: Instant::now(),
+                        slowest_action: Duration::ZERO,
+                    }),
+                    view: Size::new(960.0, 600.0),
+                    offset: scrollable::AbsoluteOffset { x: 0.0, y: 0.0 },
                 },
                 Task::none(),
             )
@@ -201,6 +415,7 @@ fn main() -> iced::Result {
         App::update,
         App::view,
     )
+    .theme(App::theme)
     .subscription(App::subscription)
     .window_size((960.0, 640.0))
     .run()
