@@ -146,7 +146,8 @@ impl App {
                 .id(id())
                 .on_scroll(Message::Scrolled)
                 .direction(if self.wrap {
-                    scrollable::Direction::Vertical(scrollable::Scrollbar::new())
+                    // embedded: the bar takes its own strip instead of floating over the end of the rows
+                    scrollable::Direction::Vertical(scrollable::Scrollbar::new().spacing(4))
                 } else {
                     scrollable::Direction::Both {
                         vertical: scrollable::Scrollbar::new(),
