@@ -171,7 +171,7 @@ impl Editor {
     fn undo(&mut self) {
         let Some(step) = self.history.undo() else { return };
         for edit in step.edits.iter().rev() {
-            self.apply_edit(&edit.reversed());
+            replace(&mut self.doc, edit.at, &edit.inserted, &edit.removed);
         }
         self.cursor = step.before.cursor;
         self.anchor = step.before.anchor;
@@ -181,18 +181,11 @@ impl Editor {
     fn redo(&mut self) {
         let Some(step) = self.history.redo() else { return };
         for edit in &step.edits {
-            self.apply_edit(edit);
+            replace(&mut self.doc, edit.at, &edit.removed, &edit.inserted);
         }
         self.cursor = step.after;
         self.anchor = None;
         self.want = None;
-    }
-
-    /// Replaces `edit.removed` with `edit.inserted` at `edit.at`: all of an undo, however big the
-    /// document, touches only those lines.
-    fn apply_edit(&mut self, edit: &Edit) {
-        self.doc.delete_range(edit.at, end_of(edit.at, &edit.removed));
-        self.doc.insert_str(edit.at, &edit.inserted);
     }
 
     /// Replaces the text from `start` to `end` with `insert`, noting the edit for the undo step.
@@ -383,6 +376,13 @@ impl Editor {
         self.anchor = None;
         self.want = None;
     }
+}
+
+/// Replaces `old` (which starts at `at`) with `new`. All of an undo, however big the document, is
+/// this on the lines it touches.
+fn replace(doc: &mut Document, at: Position, old: &str, new: &str) {
+    doc.delete_range(at, end_of(at, old));
+    doc.insert_str(at, new);
 }
 
 #[derive(PartialEq, Clone, Copy)]

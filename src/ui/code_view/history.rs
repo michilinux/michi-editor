@@ -15,14 +15,6 @@ pub struct Edit {
 }
 
 impl Edit {
-    pub fn reversed(&self) -> Edit {
-        Edit {
-            at: self.at,
-            removed: self.inserted.clone(),
-            inserted: self.removed.clone(),
-        }
-    }
-
     fn bytes(&self) -> usize {
         self.removed.len() + self.inserted.len()
     }
@@ -161,20 +153,22 @@ impl History {
         }
     }
 
-    pub fn undo(&mut self) -> Option<Step> {
+    /// Moves the last step to the redo stack and returns it, to be reverted. The step is moved, not
+    /// copied: undoing a paste of megabytes does not hold the text twice.
+    pub fn undo(&mut self) -> Option<&Step> {
         self.open = false;
         let step = self.undo.pop()?;
         self.bytes -= step.bytes();
-        self.redo.push(step.clone());
-        Some(step)
+        self.redo.push(step);
+        self.redo.last()
     }
 
-    pub fn redo(&mut self) -> Option<Step> {
+    pub fn redo(&mut self) -> Option<&Step> {
         self.open = false;
         let step = self.redo.pop()?;
         self.bytes += step.bytes();
-        self.undo.push(step.clone());
-        Some(step)
+        self.undo.push(step);
+        self.undo.last()
     }
 }
 
@@ -209,18 +203,6 @@ mod tests {
         assert_eq!(end_of(at, "ab\ncde"), Position::new(4, 3));
         assert_eq!(end_of(at, "\n\n"), Position::new(5, 0));
         assert_eq!(end_of(at, "ñ"), Position::new(3, 6), "columns are bytes");
-    }
-
-    #[test]
-    fn reversing_an_edit_swaps_what_it_removed_and_inserted() {
-        let edit = Edit {
-            at: Position::new(1, 2),
-            removed: "a".into(),
-            inserted: "bc".into(),
-        };
-        let back = edit.reversed();
-        assert_eq!((back.removed.as_str(), back.inserted.as_str()), ("bc", "a"));
-        assert_eq!(back.reversed(), edit);
     }
 
     #[test]
@@ -264,9 +246,9 @@ mod tests {
         let mut h = History::default();
         let (e, b, a) = typed(0, "a");
         h.record(e, Kind::Other, b, a);
-        let undone = h.undo().unwrap();
-        let redone = h.redo().unwrap();
-        assert_eq!(undone.edits, redone.edits);
+        let undone = h.undo().unwrap().edits.clone();
+        let redone = h.redo().unwrap().edits.clone();
+        assert_eq!(undone, redone);
         assert_eq!(h.steps(), 1);
     }
 
