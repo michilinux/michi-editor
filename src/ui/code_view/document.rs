@@ -1,6 +1,7 @@
 //! The text of a file as logical lines. Knows nothing about iced, and nothing about how a line is drawn:
 //! a logical line is one entry here, however many visual rows it takes on screen.
 
+use std::cell::Cell;
 use std::fs::File;
 use std::io::{self, BufWriter, Read, Write};
 use std::path::Path;
@@ -33,7 +34,25 @@ pub struct Document {
     bom: bool,
     /// Characters in the longest line, for the width of the horizontal scroll area.
     longest: usize,
+    dirty: Dirty,
 }
+
+/// The first line edited since someone last asked, so whoever derives something from the lines (the
+/// syntax highlighter) knows from where its work is stale. Two documents are equal whatever this says.
+#[derive(Debug, Clone)]
+struct Dirty(Cell<usize>);
+
+impl Dirty {
+    const NONE: usize = usize::MAX;
+}
+
+impl PartialEq for Dirty {
+    fn eq(&self, _: &Dirty) -> bool {
+        true
+    }
+}
+
+impl Eq for Dirty {}
 
 /// A place in the text: the logical line, and the byte offset inside it (always on a character boundary).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
@@ -64,6 +83,7 @@ impl Document {
             final_newline: false,
             bom: false,
             longest: 0,
+            dirty: Dirty(Cell::new(0)),
         }
     }
 
@@ -97,6 +117,7 @@ impl Document {
             final_newline,
             bom,
             longest,
+            dirty: Dirty(Cell::new(0)),
         }
     }
 
@@ -166,6 +187,7 @@ impl Document {
     /// Inserts `text`, which may span lines (`\r` is dropped), and returns the position after it.
     pub fn insert_str(&mut self, at: Position, text: &str) -> Position {
         let at = self.clamp(at);
+        self.touch(at.line);
         let mut pieces = text.split('\n').map(|p| p.replace('\r', ""));
         let first = pieces.next().unwrap_or_default();
         let rest: Vec<String> = pieces.collect();
@@ -189,6 +211,17 @@ impl Document {
         end
     }
 
+    fn touch(&self, line: usize) {
+        self.dirty.0.set(self.dirty.0.get().min(line));
+    }
+
+    /// The first line edited since the last call (a new document counts as edited from line 0), or
+    /// `None` if nothing was. Whatever was computed from the lines before that one is still good.
+    pub fn take_dirty_from(&self) -> Option<usize> {
+        let line = self.dirty.0.replace(Dirty::NONE);
+        (line != Dirty::NONE).then_some(line)
+    }
+
     /// `longest` only ever grows: after deleting the longest line the horizontal scroll area stays as
     /// wide as it was until the file is loaded again.
     // ponytail: an exact value would be an O(lines) scan per edit of the longest line; recompute on load.
@@ -199,6 +232,7 @@ impl Document {
     /// Removes everything between the two positions, given in either order.
     pub fn delete_range(&mut self, a: Position, b: Position) {
         let (a, b) = (self.clamp(a.min(b)), self.clamp(a.max(b)));
+        self.touch(a.line);
         if a.line == b.line {
             self.lines[a.line].replace_range(a.col..b.col, "");
             return;
@@ -431,5 +465,35 @@ mod tests {
         assert_eq!(d.text(), "añño");
         d.delete_range(Position::new(0, 1), Position::new(0, 3));
         assert_eq!(d.text(), "año");
+    }
+
+    #[test]
+    fn a_new_document_is_dirty_from_the_top() {
+        assert_eq!(doc("a\nb").take_dirty_from(), Some(0));
+    }
+
+    #[test]
+    fn taking_the_dirty_line_clears_it() {
+        let d = doc("a\nb");
+        d.take_dirty_from();
+        assert_eq!(d.take_dirty_from(), None);
+    }
+
+    #[test]
+    fn edits_mark_the_first_line_they_touch_and_the_smallest_wins() {
+        let mut d = doc("a\nb\nc\nd\ne");
+        d.take_dirty_from();
+        d.insert_str(Position::new(3, 1), "x");
+        assert_eq!(d.take_dirty_from(), Some(3));
+        d.delete_range(Position::new(2, 0), Position::new(3, 0));
+        d.insert_str(Position::new(4, 0), "y");
+        assert_eq!(d.take_dirty_from(), Some(2));
+    }
+
+    #[test]
+    fn two_documents_with_the_same_text_are_equal_whatever_was_edited() {
+        let (a, b) = (doc("a\nb"), doc("a\nb"));
+        a.take_dirty_from();
+        assert_eq!(a, b);
     }
 }
