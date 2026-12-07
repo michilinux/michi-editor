@@ -30,6 +30,7 @@ use iced::{Color, Element, Event, Font, Length, Pixels, Point, Rectangle, Size, 
 use super::document::Position;
 use super::editor::{Action, Editor, Motion};
 use super::highlight::Highlighter;
+use super::width;
 use super::wrap::{self, breaks};
 use crate::syntax::{Kind, Syntax};
 
@@ -285,7 +286,7 @@ impl<'a, Message> CodeView<'a, Message> {
     }
 
     fn paragraph<P: Paragraph<Font = Font>>(&self, line: &str, column: f32, spans: &[(Range<usize>, Kind)]) -> P {
-        let width = (line.chars().count() as f32 + 1.0) * column;
+        let width = (width::columns(line) as f32 + 1.0) * column;
         let spans: Vec<Span<'_, (), Font>> = pieces(line, spans)
             .into_iter()
             .map(|(range, kind)| {
@@ -478,7 +479,7 @@ where
         let width = if wrap {
             avail
         } else {
-            self.left(state) + PAD + (doc.longest_line_chars() as f32 + 1.0) * state.column.get()
+            self.left(state) + PAD + (doc.longest_line_columns() as f32 + 1.0) * state.column.get()
         };
         let height = 2.0 * PAD + self.editor.rows().total() as f32 * self.line_height;
         layout::Node::new(Size::new(width, height))

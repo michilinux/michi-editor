@@ -6,6 +6,8 @@ use std::fs::File;
 use std::io::{self, BufWriter, Read, Write};
 use std::path::Path;
 
+use super::width;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Eol {
     #[default]
@@ -32,7 +34,7 @@ pub struct Document {
     eol: Eol,
     final_newline: bool,
     bom: bool,
-    /// Characters in the longest line, for the width of the horizontal scroll area.
+    /// Columns in the longest line (wide characters count two), for the horizontal scroll area.
     longest: usize,
     dirty: Dirty,
 }
@@ -110,7 +112,7 @@ impl Document {
         if lines.is_empty() {
             lines.push(String::new());
         }
-        let longest = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+        let longest = lines.iter().map(|l| width::columns(l)).max().unwrap_or(0);
         Document {
             lines,
             eol,
@@ -230,7 +232,7 @@ impl Document {
     /// wide as it was until the file is loaded again.
     // ponytail: an exact value would be an O(lines) scan per edit of the longest line; recompute on load.
     fn grow(&mut self, line: usize) {
-        self.longest = self.longest.max(self.lines[line].chars().count());
+        self.longest = self.longest.max(width::columns(&self.lines[line]));
     }
 
     /// Removes everything between the two positions, given in either order.
@@ -268,7 +270,7 @@ impl Document {
         self.eol
     }
 
-    pub fn longest_line_chars(&self) -> usize {
+    pub fn longest_line_columns(&self) -> usize {
         self.longest
     }
 }
@@ -313,12 +315,16 @@ mod tests {
     }
 
     #[test]
-    fn unicode_survives_and_the_longest_line_counts_characters() {
+    fn unicode_survives_and_the_longest_line_counts_columns() {
         let text = "año — ñandú\n日本語のテキスト\n🦀\n";
         let d = Document::from_text(text);
         assert_eq!(lines(&d), ["año — ñandú", "日本語のテキスト", "🦀"]);
         assert_eq!(d.text(), text);
-        assert_eq!(d.longest_line_chars(), 11);
+        assert_eq!(
+            d.longest_line_columns(),
+            16,
+            "the eight wide characters of the second line"
+        );
     }
 
     #[test]
@@ -421,7 +427,7 @@ mod tests {
     fn inserting_grows_the_longest_line() {
         let mut d = doc("ab");
         d.insert_str(Position::new(0, 2), "cdef");
-        assert_eq!(d.longest_line_chars(), 6);
+        assert_eq!(d.longest_line_columns(), 6);
     }
 
     #[test]
@@ -510,5 +516,14 @@ mod tests {
         }
         let held: usize = d.lines.iter().map(String::capacity).sum();
         assert!(held < 4_000_000, "{held} bytes of capacity for 1 MB of text");
+    }
+
+    #[test]
+    fn the_longest_line_is_measured_in_columns_so_wide_characters_count_twice() {
+        let d = doc("abc\n日本語日本\nxy");
+        assert_eq!(d.longest_line_columns(), 10);
+        let mut d = doc("ab");
+        d.insert_str(Position::new(0, 2), "日本");
+        assert_eq!(d.longest_line_columns(), 6);
     }
 }
