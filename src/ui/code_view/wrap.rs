@@ -1,8 +1,18 @@
 //! Word wrap without laying out text: the font is monospace, so where a line breaks is a function of
 //! how many characters (grapheme clusters) fit in a row. The widget draws one paragraph per visual
 //! row, so these breaks are exactly what appears on screen.
+//!
+//! `VisualRows` maps between logical lines and visual rows keeping only how many rows each block of
+//! `STRIDE` lines starts at, so what it stores does not grow with the line count but with its 1/256th.
+
+use std::ops::Range;
 
 use unicode_segmentation::UnicodeSegmentation;
+
+use super::document::{Document, Position};
+
+/// Lines per block.
+pub const STRIDE: usize = 256;
 
 fn is_space(grapheme: &str) -> bool {
     grapheme == " " || grapheme == "\t"
@@ -38,6 +48,140 @@ pub fn breaks(line: &str, cols: usize) -> Vec<usize> {
         start = cut;
     }
     out
+}
+
+/// Where visual rows begin, for a document wrapped at `cols` (or not wrapped at all).
+#[derive(Debug, Default)]
+pub struct VisualRows {
+    cols: Option<usize>,
+    lines: usize,
+    /// `starts[k]` is the first visual row of line `k * STRIDE`. Empty when not wrapping.
+    starts: Vec<usize>,
+    total: usize,
+}
+
+impl VisualRows {
+    pub fn new() -> VisualRows {
+        VisualRows::default()
+    }
+
+    /// How many blocks it keeps a number for.
+    pub fn blocks(&self) -> usize {
+        self.starts.len()
+    }
+
+    /// Brings the rows up to date with `doc` wrapped at `cols`. `dirty` is the first line edited
+    /// since the last call, if any: the rows above it are as they were.
+    pub fn sync(&mut self, doc: &Document, cols: Option<usize>, dirty: Option<usize>) {
+        let lines = doc.line_count();
+        let from = if cols != self.cols {
+            Some(0)
+        } else if let Some(line) = dirty {
+            Some(line)
+        } else if lines != self.lines {
+            Some(0)
+        } else {
+            None
+        };
+        self.cols = cols;
+        self.lines = lines;
+        let Some(cols) = cols else {
+            self.starts.clear();
+            self.total = lines;
+            return;
+        };
+        let Some(from) = from else { return };
+        // a block's first row depends only on the blocks before it, so those before the edit stay
+        let block = (from / STRIDE).min(self.starts.len());
+        self.starts.truncate(block);
+        let mut row = if block == 0 {
+            0
+        } else {
+            self.starts_end(doc, cols, block)
+        };
+        for first in (block * STRIDE..lines).step_by(STRIDE) {
+            self.starts.push(row);
+            row += (first..(first + STRIDE).min(lines))
+                .map(|line| breaks(doc.line(line).unwrap_or(""), cols).len() + 1)
+                .sum::<usize>();
+        }
+        self.total = row;
+    }
+
+    /// The first row of block `k`, from the one before it.
+    fn starts_end(&self, doc: &Document, cols: usize, k: usize) -> usize {
+        let first = (k - 1) * STRIDE;
+        self.starts[k - 1]
+            + (first..k * STRIDE)
+                .map(|line| breaks(doc.line(line).unwrap_or(""), cols).len() + 1)
+                .sum::<usize>()
+    }
+
+    pub fn total(&self) -> usize {
+        self.total
+    }
+
+    /// How many visual rows line `line` takes.
+    pub fn rows_in(&self, doc: &Document, line: usize) -> usize {
+        match self.cols {
+            Some(cols) => breaks(doc.line(line).unwrap_or(""), cols).len() + 1,
+            None => 1,
+        }
+    }
+
+    /// The first visual row of `line`.
+    pub fn first_row(&self, doc: &Document, line: usize) -> usize {
+        if self.cols.is_none() {
+            return line;
+        }
+        let block = (line / STRIDE).min(self.starts.len().saturating_sub(1));
+        self.starts.get(block).copied().unwrap_or(0)
+            + (block * STRIDE..line).map(|l| self.rows_in(doc, l)).sum::<usize>()
+    }
+
+    /// The line and the row inside it of visual row `row` (the last row if it is past the end).
+    pub fn locate(&self, doc: &Document, row: usize) -> (usize, usize) {
+        let last = doc.line_count() - 1;
+        if self.cols.is_none() {
+            return (row.min(last), 0);
+        }
+        let block = self.starts.partition_point(|&s| s <= row).saturating_sub(1);
+        let mut first = self.starts.get(block).copied().unwrap_or(0);
+        for line in block * STRIDE..=last {
+            let rows = self.rows_in(doc, line);
+            if row < first + rows || line == last {
+                return (line, (row - first).min(rows - 1));
+            }
+            first += rows;
+        }
+        (last, 0)
+    }
+
+    /// The bytes of `line` that visual row `sub` of it shows.
+    pub fn range(&self, doc: &Document, line: usize, sub: usize) -> Range<usize> {
+        let text = doc.line(line).unwrap_or("");
+        let Some(cols) = self.cols else {
+            return 0..text.len();
+        };
+        let cuts = breaks(text, cols);
+        let start = if sub == 0 {
+            0
+        } else {
+            cuts.get(sub - 1).copied().unwrap_or(text.len())
+        };
+        let end = cuts.get(sub).copied().unwrap_or(text.len());
+        start..end
+    }
+
+    /// The visual row a position is in. A position at a break belongs to the row that starts there.
+    pub fn row_of(&self, doc: &Document, at: Position) -> usize {
+        let Some(cols) = self.cols else { return at.line };
+        let sub = breaks(doc.line(at.line).unwrap_or(""), cols)
+            .iter()
+            .filter(|&&b| b <= at.col)
+            .count();
+        self.first_row(doc, at.line) + sub
+    }
 }
 
 #[cfg(test)]
@@ -114,5 +258,147 @@ mod tests {
                 assert!(row.trim_end().chars().count() <= cols, "cols {cols}: {row:?}");
             }
         }
+    }
+
+    fn doc_of(lines: usize, text: impl Fn(usize) -> String) -> Document {
+        let all: Vec<String> = (0..lines).map(text).collect();
+        Document::from_text(&all.join("\n"))
+    }
+
+    /// Lines of every length from empty to several rows, so blocks hold a mix.
+    fn varied(i: usize) -> String {
+        "word ".repeat(i * 7 % 23)
+    }
+
+    fn fresh(doc: &Document, cols: Option<usize>) -> VisualRows {
+        let mut v = VisualRows::new();
+        v.sync(doc, cols, Some(0));
+        v
+    }
+
+    #[test]
+    fn without_wrapping_a_row_is_a_line() {
+        let d = doc_of(1_000, varied);
+        let v = fresh(&d, None);
+        assert_eq!(v.total(), 1_000);
+        assert_eq!(v.locate(&d, 700), (700, 0));
+        assert_eq!(v.first_row(&d, 700), 700);
+        assert_eq!(v.rows_in(&d, 700), 1);
+        assert_eq!(v.blocks(), 0, "nothing is stored when not wrapping");
+    }
+
+    #[test]
+    fn the_total_is_the_sum_of_the_rows_of_every_line() {
+        let d = doc_of(1_000, varied);
+        let v = fresh(&d, Some(12));
+        let sum: usize = (0..1_000).map(|i| breaks(d.line(i).unwrap(), 12).len() + 1).sum();
+        assert_eq!(v.total(), sum);
+        assert!(sum > 1_000, "the sample does wrap");
+    }
+
+    #[test]
+    fn every_row_locates_to_the_line_and_sub_row_it_came_from() {
+        let d = doc_of(700, varied);
+        let v = fresh(&d, Some(12));
+        let mut row = 0;
+        for line in 0..700 {
+            assert_eq!(v.first_row(&d, line), row, "first row of {line}");
+            for sub in 0..v.rows_in(&d, line) {
+                assert_eq!(v.locate(&d, row), (line, sub), "row {row}");
+                row += 1;
+            }
+        }
+        assert_eq!(row, v.total());
+    }
+
+    #[test]
+    fn the_rows_of_a_line_tile_it_exactly() {
+        let d = doc_of(50, varied);
+        let v = fresh(&d, Some(9));
+        for line in 0..50 {
+            let text = d.line(line).unwrap();
+            let pieces: String = (0..v.rows_in(&d, line)).map(|s| &text[v.range(&d, line, s)]).collect();
+            assert_eq!(pieces, text);
+        }
+    }
+
+    #[test]
+    fn a_position_at_a_break_is_in_the_row_that_starts_there() {
+        let d = Document::from_text("aaa bbb ccc ddd");
+        let v = fresh(&d, Some(7));
+        // "aaa bbb " | "ccc ddd"
+        assert_eq!(v.row_of(&d, Position::new(0, 7)), 0);
+        assert_eq!(v.row_of(&d, Position::new(0, 8)), 1);
+        assert_eq!(
+            v.row_of(&d, Position::new(0, 15)),
+            1,
+            "the end of the line is in its last row"
+        );
+    }
+
+    #[test]
+    fn locating_past_the_end_gives_the_last_row() {
+        let d = doc_of(10, varied);
+        let v = fresh(&d, Some(12));
+        let last = v.locate(&d, v.total() - 1);
+        assert_eq!(v.locate(&d, v.total() + 50), last);
+    }
+
+    #[test]
+    fn an_edit_in_one_line_is_the_same_as_starting_over() {
+        let mut d = doc_of(2_000, varied);
+        let mut v = fresh(&d, Some(12));
+        d.take_dirty_from();
+        d.insert_str(Position::new(800, 0), &"long ".repeat(40));
+        v.sync(&d, Some(12), d.take_dirty_from());
+        let again = fresh(&d, Some(12));
+        assert_eq!((v.total(), &v.starts), (again.total(), &again.starts));
+    }
+
+    #[test]
+    fn adding_and_removing_lines_is_the_same_as_starting_over() {
+        let mut d = doc_of(2_000, varied);
+        let mut v = fresh(&d, Some(12));
+        d.take_dirty_from();
+        d.insert_str(Position::new(300, 2), "\nnew line here\nand another one\n");
+        v.sync(&d, Some(12), d.take_dirty_from());
+        assert_eq!(
+            (v.total(), &v.starts),
+            (fresh(&d, Some(12)).total(), &fresh(&d, Some(12)).starts)
+        );
+        d.delete_range(Position::new(100, 0), Position::new(1_500, 0));
+        v.sync(&d, Some(12), d.take_dirty_from());
+        assert_eq!(
+            (v.total(), &v.starts),
+            (fresh(&d, Some(12)).total(), &fresh(&d, Some(12)).starts)
+        );
+    }
+
+    #[test]
+    fn a_new_width_recomputes_everything_and_none_turns_wrapping_off() {
+        let d = doc_of(500, varied);
+        let mut v = fresh(&d, Some(12));
+        let narrow = v.total();
+        v.sync(&d, Some(30), None);
+        assert!(v.total() < narrow);
+        assert_eq!(v.total(), fresh(&d, Some(30)).total());
+        v.sync(&d, None, None);
+        assert_eq!(v.total(), 500);
+    }
+
+    #[test]
+    fn what_is_kept_is_one_number_per_block_of_lines() {
+        let d = doc_of(50_000, varied);
+        let v = fresh(&d, Some(80));
+        assert_eq!(v.blocks(), 50_000_usize.div_ceil(STRIDE));
+    }
+
+    #[test]
+    fn an_empty_document_is_one_row() {
+        let d = Document::new();
+        let v = fresh(&d, Some(10));
+        assert_eq!(v.total(), 1);
+        assert_eq!(v.locate(&d, 0), (0, 0));
+        assert_eq!(v.range(&d, 0, 0), 0..0);
     }
 }
