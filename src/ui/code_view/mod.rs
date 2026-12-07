@@ -7,6 +7,7 @@ pub mod editor;
 pub mod highlight;
 pub mod history;
 pub mod widget;
+pub mod width;
 pub mod wrap;
 
 pub use document::{Document, Position};
