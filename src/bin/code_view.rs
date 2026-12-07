@@ -5,6 +5,10 @@
 //! Both benchmarks print memory at each stage and exit.
 #[path = "../ui/code_view/mod.rs"]
 mod code_view;
+// the tokenizer the real editor already uses; the prototype needs only `tokens`
+#[allow(dead_code)]
+#[path = "../syntax.rs"]
+mod syntax;
 
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
