@@ -58,6 +58,8 @@ pub mod stats {
 
 #[derive(Debug, Clone, Copy)]
 pub struct Style {
+    /// The colour of text outside any span.
+    pub text: Color,
     pub cursor: Color,
     pub selection: Color,
     pub gutter_text: Color,
@@ -651,7 +653,7 @@ where
         tree: &Tree,
         renderer: &mut Renderer,
         _theme: &Theme,
-        style: &renderer::Style,
+        _style: &renderer::Style,
         layout: Layout<'_>,
         _cursor: mouse::Cursor,
         viewport: &Rectangle,
@@ -739,7 +741,7 @@ where
 
         for row in &shown {
             if let Some((_, paragraph)) = cache.rows.get(&row.vrow) {
-                renderer.fill_paragraph(paragraph, origin(row.vrow), style.text_color, visible);
+                renderer.fill_paragraph(paragraph, origin(row.vrow), self.style.text, visible);
             }
         }
 
@@ -1116,6 +1118,7 @@ mod tests {
     fn a_row_is_built_again_when_the_colours_change() {
         let spans = [(0..1, Kind::Key)];
         let dark = Style {
+            text: Color::BLACK,
             cursor: Color::BLACK,
             selection: Color::BLACK,
             gutter_text: Color::BLACK,

@@ -86,8 +86,8 @@ impl Highlighter {
 
 #[cfg(test)]
 mod tests {
+    use super::super::document::Position;
     use super::*;
-    use crate::code_view::document::Position;
 
     fn doc(text: &str) -> Document {
         Document::from_text(text)

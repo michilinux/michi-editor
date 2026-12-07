@@ -14,7 +14,8 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 
 use code_view::widget::PAD;
-use code_view::{Action, CodeView, Document, Editor, Motion, Position, Style, stats, text_left};
+use code_view::widget::stats;
+use code_view::{Action, CodeView, Document, Editor, Motion, Position, Style, text_left};
 use unicode_segmentation::UnicodeSegmentation;
 
 use iced::widget::{Id, column, scrollable, text};
@@ -124,6 +125,7 @@ impl App {
 
     fn view(&self) -> Element<'_, Message> {
         let style = Style {
+            text: Color::from_rgb8(0xF2, 0xF4, 0xF8),
             cursor: Color::from_rgb8(0xFF, 0x9F, 0x43),
             selection: Color::from_rgb8(0x52, 0x52, 0x53),
             gutter_text: Color::from_rgb8(0x52, 0x52, 0x53),
