@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
 
 use iced::advanced::clipboard::{self, Clipboard};
+use iced::advanced::input_method::{self, InputMethod};
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer;
 use iced::advanced::text::{self, Hit, Paragraph, Text};
@@ -24,7 +25,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use iced::keyboard::{self, Key, Modifiers, key::Named};
 use iced::widget::text::{Shaping, Wrapping};
-use iced::{Color, Element, Event, Font, Length, Pixels, Point, Rectangle, Size, alignment};
+use iced::{Color, Element, Event, Font, Length, Pixels, Point, Rectangle, Size, alignment, window};
 
 use super::document::Position;
 use super::editor::{Action, Editor, Motion};
@@ -116,6 +117,8 @@ struct State<P> {
     column: Cell<f32>,
     dragging: Cell<bool>,
     modifiers: Cell<Modifiers>,
+    /// An input method is only asked for while the window has the keyboard.
+    window_focused: Cell<bool>,
 }
 
 pub struct CodeView<'a, Message> {
@@ -162,6 +165,17 @@ impl<'a, Message> CodeView<'a, Message> {
 
     fn paragraph<P: Paragraph<Font = Font>>(&self, line: &str, column: f32) -> P {
         P::with_text(self.text(line, (line.chars().count() as f32 + 1.0) * column))
+    }
+
+    /// Where, from the left of the text, the character at byte `byte` of line `index` starts. The
+    /// paragraph counts in grapheme clusters, and so does the editor. `None` when the row has no
+    /// paragraph (it is not near the viewport).
+    fn x_of<P: Paragraph<Font = Font>>(&self, state: &State<P>, index: usize, byte: usize) -> Option<f32> {
+        let line = self.editor.document().line(index)?;
+        let cache = state.cache.borrow();
+        let (_, paragraph) = cache.rows.get(&index)?;
+        let graphemes = line[..byte.min(line.len())].graphemes(true).count();
+        Some(paragraph.grapheme_position(0, graphemes).map_or(0.0, |p| p.x))
     }
 
     /// Where, in document terms, a point in the widget's coordinates falls. Uses the cached paragraph
@@ -233,6 +247,23 @@ fn keys(key: &Key, modifiers: Modifiers, text: Option<&str>, page: isize) -> Key
     }
 }
 
+/// What an input method event asks the editor to do. Closing the input method abandons whatever it
+/// was composing.
+fn ime_actions(event: &input_method::Event) -> Vec<Action> {
+    match event {
+        input_method::Event::Opened => vec![],
+        input_method::Event::Preedit(text, cursor) => vec![Action::Preedit {
+            text: text.clone(),
+            cursor: cursor.clone(),
+        }],
+        input_method::Event::Commit(text) => vec![Action::Commit(text.clone())],
+        input_method::Event::Closed => vec![Action::Preedit {
+            text: String::new(),
+            cursor: None,
+        }],
+    }
+}
+
 impl<Message, Theme, Renderer> Widget<Message, Theme, Renderer> for CodeView<'_, Message>
 where
     Renderer: text::Renderer<Font = Font>,
@@ -247,6 +278,7 @@ where
             column: Cell::new(0.0),
             dragging: Cell::new(false),
             modifiers: Cell::new(Modifiers::default()),
+            window_focused: Cell::new(true),
         })
     }
 
@@ -284,6 +316,38 @@ where
         let bounds = layout.bounds();
         match event {
             Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => state.modifiers.set(*m),
+            Event::Window(window::Event::Focused) => state.window_focused.set(true),
+            Event::Window(window::Event::Unfocused) => state.window_focused.set(false),
+            Event::InputMethod(event) => {
+                for action in ime_actions(event) {
+                    shell.publish((self.on_action)(action));
+                }
+                shell.capture_event();
+                shell.request_redraw();
+            }
+            Event::Window(window::Event::RedrawRequested(_)) => {
+                if !state.window_focused.get() {
+                    shell.request_input_method::<&str>(&InputMethod::Disabled);
+                    return;
+                }
+                // The input method wants the caret's rectangle in window coordinates, to put its
+                // candidate list next to it, and shows the composition itself over the caret.
+                let at = self.editor.cursor();
+                let x = self.x_of(state, at.line, at.col).unwrap_or(0.0);
+                let caret = Rectangle::new(
+                    Point::new(bounds.x + PAD + x, bounds.y + PAD + at.line as f32 * self.line_height),
+                    Size::new(1.0, self.line_height),
+                );
+                shell.request_input_method(&InputMethod::Enabled {
+                    cursor: caret,
+                    purpose: input_method::Purpose::Normal,
+                    preedit: self.editor.preedit().map(|p| input_method::Preedit {
+                        content: p.text.as_str(),
+                        selection: p.cursor.clone(),
+                        text_size: Some(self.size),
+                    }),
+                });
+            }
             Event::Keyboard(keyboard::Event::KeyPressed {
                 key, modifiers, text, ..
             }) => {
@@ -617,6 +681,34 @@ mod tests {
         assert_eq!(
             press(Key::Character("y".into()), Modifiers::CTRL, Some("y")),
             Keys::Actions(vec![Action::Redo])
+        );
+    }
+
+    #[test]
+    fn input_method_events_become_editor_actions() {
+        use input_method::Event;
+        assert_eq!(ime_actions(&Event::Opened), vec![]);
+        assert_eq!(
+            ime_actions(&Event::Preedit("にほ".into(), Some(0..3))),
+            vec![Action::Preedit {
+                text: "にほ".into(),
+                cursor: Some(0..3)
+            }]
+        );
+        assert_eq!(
+            ime_actions(&Event::Commit("日本".into())),
+            vec![Action::Commit("日本".into())]
+        );
+    }
+
+    #[test]
+    fn closing_the_input_method_cancels_the_composition() {
+        assert_eq!(
+            ime_actions(&input_method::Event::Closed),
+            vec![Action::Preedit {
+                text: String::new(),
+                cursor: None
+            }]
         );
     }
 
