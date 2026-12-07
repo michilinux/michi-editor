@@ -29,7 +29,12 @@ pub fn breaks(line: &str, cols: usize) -> Vec<usize> {
     if line.len() <= cols {
         return Vec::new();
     }
-    let g: Vec<(usize, &str)> = line.grapheme_indices(true).collect();
+    // for ASCII a grapheme is a byte, and the cluster segmentation is the slow part
+    let g: Vec<(usize, &str)> = if line.is_ascii() {
+        (0..line.len()).map(|i| (i, &line[i..i + 1])).collect()
+    } else {
+        line.grapheme_indices(true).collect()
+    };
     let mut out = Vec::new();
     let mut start = 0;
     while g.len() - start > cols {
@@ -48,6 +53,13 @@ pub fn breaks(line: &str, cols: usize) -> Vec<usize> {
         start = cut;
     }
     out
+}
+
+/// The visual rows of the block of lines that starts at `first`.
+fn block_rows(doc: &Document, cols: usize, first: usize) -> usize {
+    (first..(first + STRIDE).min(doc.line_count()))
+        .map(|line| breaks(doc.line(line).unwrap_or(""), cols).len() + 1)
+        .sum()
 }
 
 /// Where the cursor goes for End, or for a click past the end of a visual row: the end of the line on
@@ -81,19 +93,12 @@ impl VisualRows {
         self.starts.len()
     }
 
-    /// Brings the rows up to date with `doc` wrapped at `cols`. `dirty` is the first line edited
-    /// since the last call, if any: the rows above it are as they were.
-    pub fn sync(&mut self, doc: &Document, cols: Option<usize>, dirty: Option<usize>) {
+    /// Brings the rows up to date with `doc` wrapped at `cols`. `dirty` is the first and the last line
+    /// edited since the last call, if any, in the document as it is now: the rows above the first are
+    /// as they were, and if the number of lines did not change neither are those below the last.
+    pub fn sync(&mut self, doc: &Document, cols: Option<usize>, dirty: Option<(usize, usize)>) {
         let lines = doc.line_count();
-        let from = if cols != self.cols {
-            Some(0)
-        } else if let Some(line) = dirty {
-            Some(line)
-        } else if lines != self.lines {
-            Some(0)
-        } else {
-            None
-        };
+        let same_shape = cols == self.cols && lines == self.lines;
         self.cols = cols;
         self.lines = lines;
         let Some(cols) = cols else {
@@ -101,7 +106,16 @@ impl VisualRows {
             self.total = lines;
             return;
         };
-        let Some(from) = from else { return };
+        match dirty {
+            None if same_shape => {}
+            Some((lo, hi)) if same_shape && !self.starts.is_empty() => self.update_blocks(doc, cols, lo, hi),
+            _ => self.rebuild(doc, cols, if same_shape { 0 } else { dirty.map_or(0, |d| d.0) }),
+        }
+    }
+
+    /// Recounts everything from the block of line `from` to the end.
+    fn rebuild(&mut self, doc: &Document, cols: usize, from: usize) {
+        let lines = doc.line_count();
         // a block's first row depends only on the blocks before it, so those before the edit stay
         let block = (from / STRIDE).min(self.starts.len());
         self.starts.truncate(block);
@@ -112,20 +126,38 @@ impl VisualRows {
         };
         for first in (block * STRIDE..lines).step_by(STRIDE) {
             self.starts.push(row);
-            row += (first..(first + STRIDE).min(lines))
-                .map(|line| breaks(doc.line(line).unwrap_or(""), cols).len() + 1)
-                .sum::<usize>();
+            row += block_rows(doc, cols, first);
         }
         self.total = row;
     }
 
+    /// The lines `lo..=hi` changed and there are as many lines as before, so only the blocks they are
+    /// in have other rows, and the blocks after them start earlier or later by the difference.
+    fn update_blocks(&mut self, doc: &Document, cols: usize, lo: usize, hi: usize) {
+        let last_block = self.starts.len() - 1;
+        let (first, last) = (
+            (lo / STRIDE).min(last_block),
+            (hi.min(self.lines - 1) / STRIDE).min(last_block),
+        );
+        let mut shift = 0isize;
+        for block in first..=last {
+            let old = self.starts.get(block + 1).copied().unwrap_or(self.total) - self.starts[block];
+            let new = block_rows(doc, cols, block * STRIDE);
+            shift += new as isize - old as isize;
+            if block < last {
+                // the start of the block after this one moves by what this block gained or lost
+                self.starts[block + 1] = (self.starts[block + 1] as isize + shift) as usize;
+            }
+        }
+        for start in &mut self.starts[last + 1..] {
+            *start = (*start as isize + shift) as usize;
+        }
+        self.total = (self.total as isize + shift) as usize;
+    }
+
     /// The first row of block `k`, from the one before it.
     fn starts_end(&self, doc: &Document, cols: usize, k: usize) -> usize {
-        let first = (k - 1) * STRIDE;
-        self.starts[k - 1]
-            + (first..k * STRIDE)
-                .map(|line| breaks(doc.line(line).unwrap_or(""), cols).len() + 1)
-                .sum::<usize>()
+        self.starts[k - 1] + block_rows(doc, cols, (k - 1) * STRIDE)
     }
 
     pub fn total(&self) -> usize {
@@ -281,9 +313,14 @@ mod tests {
         "word ".repeat(i * 7 % 23)
     }
 
+    /// Everything may have changed: the caller that cannot say more.
+    fn edited(_: &Document) -> Option<(usize, usize)> {
+        Some((0, usize::MAX))
+    }
+
     fn fresh(doc: &Document, cols: Option<usize>) -> VisualRows {
         let mut v = VisualRows::new();
-        v.sync(doc, cols, Some(0));
+        v.sync(doc, cols, Some((0, usize::MAX)));
         v
     }
 
@@ -360,8 +397,9 @@ mod tests {
         let mut d = doc_of(2_000, varied);
         let mut v = fresh(&d, Some(12));
         d.take_dirty_from();
-        d.insert_str(Position::new(800, 0), &"long ".repeat(40));
-        v.sync(&d, Some(12), d.take_dirty_from());
+        let at = Position::new(800, 0);
+        let end = d.insert_str(at, &"long ".repeat(40));
+        v.sync(&d, Some(12), Some((at.line, end.line)));
         let again = fresh(&d, Some(12));
         assert_eq!((v.total(), &v.starts), (again.total(), &again.starts));
     }
@@ -372,13 +410,13 @@ mod tests {
         let mut v = fresh(&d, Some(12));
         d.take_dirty_from();
         d.insert_str(Position::new(300, 2), "\nnew line here\nand another one\n");
-        v.sync(&d, Some(12), d.take_dirty_from());
+        v.sync(&d, Some(12), edited(&d));
         assert_eq!(
             (v.total(), &v.starts),
             (fresh(&d, Some(12)).total(), &fresh(&d, Some(12)).starts)
         );
         d.delete_range(Position::new(100, 0), Position::new(1_500, 0));
-        v.sync(&d, Some(12), d.take_dirty_from());
+        v.sync(&d, Some(12), edited(&d));
         assert_eq!(
             (v.total(), &v.starts),
             (fresh(&d, Some(12)).total(), &fresh(&d, Some(12)).starts)
@@ -420,5 +458,51 @@ mod tests {
         assert_eq!(row_end("abcdefgh", 0..4, false), 3, "a hard cut loses one place too");
         assert_eq!(row_end("añb", 0..3, false), 1, "by whole characters");
         assert_eq!(row_end("ab", 2..2, false), 2, "an empty row has nowhere else");
+    }
+
+    #[test]
+    fn an_edit_that_keeps_the_line_count_only_touches_the_blocks_it_changed() {
+        let mut d = doc_of(5_000, varied);
+        let mut v = fresh(&d, Some(12));
+        // lines 600..=700 are replaced by as many lines of other lengths: same count, other rows
+        let (a, b) = (Position::new(600, 0), Position::new(700, 0));
+        d.delete_range(a, b);
+        let end = d.insert_str(
+            a,
+            &(0..100)
+                .map(|i| format!("{}\n", "w ".repeat(i % 30)))
+                .collect::<String>(),
+        );
+        assert_eq!(d.line_count(), 5_000);
+        v.sync(&d, Some(12), Some((600, end.line)));
+        let again = fresh(&d, Some(12));
+        assert_eq!((v.total(), &v.starts), (again.total(), &again.starts));
+    }
+
+    #[test]
+    fn many_edits_in_a_row_stay_equal_to_starting_over() {
+        let mut d = doc_of(3_000, varied);
+        let mut v = fresh(&d, Some(15));
+        for i in 0..200 {
+            let at = Position::new((i * 37) % 3_000, 0);
+            let (lo, hi) = match i % 3 {
+                0 => {
+                    let end = d.insert_str(at, &"abc def ".repeat(i % 20));
+                    (at.line, end.line)
+                }
+                1 => {
+                    let b = Position::new((at.line + 1).min(d.line_count() - 1), 3);
+                    d.delete_range(at, b);
+                    (at.line, b.line)
+                }
+                _ => {
+                    let end = d.insert_str(at, "\nx\ny");
+                    (at.line, end.line)
+                }
+            };
+            v.sync(&d, Some(15), Some((lo, hi)));
+            let again = fresh(&d, Some(15));
+            assert_eq!((v.total(), &v.starts), (again.total(), &again.starts), "after edit {i}");
+        }
     }
 }
