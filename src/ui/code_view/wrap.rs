@@ -29,12 +29,41 @@ pub fn breaks(line: &str, cols: usize) -> Vec<usize> {
     if line.len() <= cols {
         return Vec::new();
     }
-    // for ASCII a grapheme is a byte, and the cluster segmentation is the slow part
-    let g: Vec<(usize, &str)> = if line.is_ascii() {
-        (0..line.len()).map(|i| (i, &line[i..i + 1])).collect()
+    if line.is_ascii() {
+        breaks_ascii(line.as_bytes(), cols)
     } else {
-        line.grapheme_indices(true).collect()
-    };
+        breaks_graphemes(line, cols)
+    }
+}
+
+/// The same cuts as `breaks_graphemes` for ASCII text, where a character is a byte: no clusters to
+/// find and nothing to allocate beyond the answer, so a line of a million bytes costs a scan.
+fn breaks_ascii(line: &[u8], cols: usize) -> Vec<usize> {
+    let space = |i: usize| line[i] == b' ' || line[i] == b'\t';
+    let mut out = Vec::new();
+    let mut start = 0;
+    while line.len() - start > cols {
+        let mut cut = start + cols;
+        if space(cut) {
+            while cut < line.len() && space(cut) {
+                cut += 1;
+            }
+        } else if let Some(i) = (start + 1..=start + cols).rev().find(|&i| space(i - 1)) {
+            cut = i;
+        }
+        if cut >= line.len() {
+            break;
+        }
+        out.push(cut);
+        start = cut;
+    }
+    out
+}
+
+/// The same cuts as `breaks_ascii` for any text, by grapheme clusters.
+fn breaks_graphemes(line: &str, cols: usize) -> Vec<usize> {
+    let cols = cols.max(1);
+    let g: Vec<(usize, &str)> = line.grapheme_indices(true).collect();
     let mut out = Vec::new();
     let mut start = 0;
     while g.len() - start > cols {
@@ -504,5 +533,37 @@ mod tests {
             let again = fresh(&d, Some(15));
             assert_eq!((v.total(), &v.starts), (again.total(), &again.starts), "after edit {i}");
         }
+    }
+
+    #[test]
+    fn the_ascii_path_cuts_exactly_where_the_general_one_does() {
+        let samples = [
+            "the quick brown fox jumps over the lazy dog and keeps running far away",
+            "    indented    with     runs of   spaces    ",
+            "{\"id\":1,\"name\":\"item number 1\",\"ok\":true},{\"id\":2}",
+            "supercalifragilisticexpialidocious_and_more_without_any_space_at_all",
+            "a b c d e f g h i j k l m n o p q r s t u v w x y z",
+            "tab\tseparated\tvalues\tthat\tgo\ton\tand\ton",
+            "trailing spaces      ",
+            "x",
+        ];
+        for line in samples {
+            for cols in 1..45 {
+                assert_eq!(breaks(line, cols), breaks_graphemes(line, cols), "{line:?} at {cols}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_line_of_a_million_bytes_is_cut_without_looking_at_each_one_as_a_cluster() {
+        let line = "abcdefghij ".repeat(100_000);
+        let started = std::time::Instant::now();
+        let cuts = breaks(&line, 80);
+        assert!(cuts.len() > 10_000);
+        assert!(
+            started.elapsed() < std::time::Duration::from_millis(200),
+            "{:?}",
+            started.elapsed()
+        );
     }
 }
