@@ -35,6 +35,10 @@ pub const MARGIN: usize = 20;
 /// Left and top padding of the text.
 pub const PAD: f32 = 12.0;
 const CURSOR_WIDTH: f32 = 2.0;
+/// Space on each side of the line numbers.
+const GUTTER_PAD: f32 = 8.0;
+/// The gutter never has fewer digits than this, so it does not widen at line 10 and 100.
+const MIN_DIGITS: usize = 3;
 const TAB: usize = 4;
 
 /// Counters for the performance measurements; nothing in the widget reads them.
@@ -52,6 +56,21 @@ pub mod stats {
 pub struct Style {
     pub cursor: Color,
     pub selection: Color,
+    pub gutter_text: Color,
+    pub gutter_background: Color,
+}
+
+fn digits(n: usize) -> usize {
+    n.checked_ilog10().map_or(1, |d| d as usize + 1)
+}
+
+/// Width of the text area of the gutter: the digits of the biggest line number, at least three.
+fn number_width(lines: usize, column: f32) -> f32 {
+    digits(lines).max(MIN_DIGITS) as f32 * column
+}
+
+fn gutter_width(lines: usize, column: f32) -> f32 {
+    number_width(lines, column) + 2.0 * GUTTER_PAD
 }
 
 /// The paragraphs of the rows near the viewport, by line index. It holds at most the visible rows
@@ -113,6 +132,8 @@ fn visible_rows(top: f32, bottom: f32, line_height: f32, rows: usize) -> (usize,
 
 struct State<P> {
     cache: RefCell<Cache<P>>,
+    /// The line numbers of the same rows, built the same lazy way.
+    numbers: RefCell<Cache<P>>,
     /// Width of one column of the monospace font, measured once.
     column: Cell<f32>,
     dragging: Cell<bool>,
@@ -163,6 +184,11 @@ impl<'a, Message> CodeView<'a, Message> {
         }
     }
 
+    /// Where the text starts, from the left edge of the widget: past the gutter and a margin.
+    fn left<P>(&self, state: &State<P>) -> f32 {
+        gutter_width(self.editor.document().line_count(), state.column.get()) + PAD
+    }
+
     fn paragraph<P: Paragraph<Font = Font>>(&self, line: &str, column: f32) -> P {
         P::with_text(self.text(line, (line.chars().count() as f32 + 1.0) * column))
     }
@@ -185,7 +211,7 @@ impl<'a, Message> CodeView<'a, Message> {
         let row = ((point.y - bounds.y - PAD) / self.line_height).floor();
         let line = (row.max(0.0) as usize).min(doc.line_count() - 1);
         let text = doc.line(line).unwrap_or("");
-        let local = Point::new(point.x - bounds.x - PAD, self.line_height / 2.0);
+        let local = Point::new(point.x - bounds.x - self.left(state), self.line_height / 2.0);
         let hit = match state.cache.borrow().rows.get(&line) {
             Some((_, paragraph)) => paragraph.hit_test(local),
             None => self.paragraph::<P>(text, state.column.get()).hit_test(local),
@@ -275,6 +301,7 @@ where
     fn state(&self) -> tree::State {
         tree::State::new(State::<Renderer::Paragraph> {
             cache: RefCell::new(Cache::new()),
+            numbers: RefCell::new(Cache::new()),
             column: Cell::new(0.0),
             dragging: Cell::new(false),
             modifiers: Cell::new(Modifiers::default()),
@@ -296,7 +323,7 @@ where
         // Logical lines and visual rows are the same thing in this prototype (no wrapping), so the
         // size is lines x line height by longest line x column width.
         let doc = self.editor.document();
-        let width = 2.0 * PAD + (doc.longest_line_chars() as f32 + 1.0) * state.column.get();
+        let width = self.left(state) + PAD + (doc.longest_line_chars() as f32 + 1.0) * state.column.get();
         let height = 2.0 * PAD + doc.line_count() as f32 * self.line_height;
         layout::Node::new(Size::new(width, height))
     }
@@ -335,7 +362,10 @@ where
                 let at = self.editor.cursor();
                 let x = self.x_of(state, at.line, at.col).unwrap_or(0.0);
                 let caret = Rectangle::new(
-                    Point::new(bounds.x + PAD + x, bounds.y + PAD + at.line as f32 * self.line_height),
+                    Point::new(
+                        bounds.x + self.left(state) + x,
+                        bounds.y + PAD + at.line as f32 * self.line_height,
+                    ),
                     Size::new(1.0, self.line_height),
                 );
                 shell.request_input_method(&InputMethod::Enabled {
@@ -462,7 +492,8 @@ where
             let chars = line[..byte.min(line.len())].graphemes(true).count();
             paragraph.grapheme_position(0, chars).map_or(0.0, |p| p.x)
         };
-        let origin = |index: usize| Point::new(bounds.x + PAD, bounds.y + PAD + index as f32 * self.line_height);
+        let left = self.left(state);
+        let origin = |index: usize| Point::new(bounds.x + left, bounds.y + PAD + index as f32 * self.line_height);
 
         if let Some((start, end)) = self.editor.selection() {
             for index in first.max(start.line)..last.min(end.line + 1) {
@@ -512,6 +543,37 @@ where
             );
         }
 
+        // The gutter goes last, over whatever has scrolled under it, and stays at the left edge of
+        // the view when the text scrolls sideways. Rows scroll with the text, so they cannot drift.
+        let gutter = gutter_width(rows, column);
+        renderer.fill_quad(
+            renderer::Quad {
+                bounds: Rectangle::new(Point::new(visible.x, visible.y), Size::new(gutter, visible.height)),
+                ..renderer::Quad::default()
+            },
+            self.style.gutter_background,
+        );
+        let number_width = number_width(rows, column);
+        let mut numbers = state.numbers.borrow_mut();
+        numbers.retain(first..last);
+        for index in first..last {
+            let label = (index + 1).to_string();
+            let paragraph = numbers.get_or_create(index, number_width.to_bits() as u64, || {
+                <Renderer::Paragraph as Paragraph>::with_text(Text {
+                    bounds: Size::new(number_width, self.line_height),
+                    align_x: text::Alignment::Right,
+                    ..self.text(&label, number_width)
+                })
+            });
+            let top = bounds.y + PAD + index as f32 * self.line_height;
+            renderer.fill_paragraph(
+                paragraph,
+                Point::new(visible.x + GUTTER_PAD, top),
+                self.style.gutter_text,
+                visible,
+            );
+        }
+
         let ns = started.elapsed().as_nanos() as u64;
         stats::DRAWS.fetch_add(1, Relaxed);
         stats::DRAW_NS.fetch_add(ns, Relaxed);
@@ -533,6 +595,41 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn digits_of_a_line_count() {
+        for (n, d) in [
+            (0, 1),
+            (1, 1),
+            (9, 1),
+            (10, 2),
+            (99, 2),
+            (100, 3),
+            (99_999, 5),
+            (100_000, 6),
+        ] {
+            assert_eq!(digits(n), d, "{n}");
+        }
+    }
+
+    #[test]
+    fn the_gutter_has_room_for_three_digits_and_grows_with_the_line_count() {
+        let (column, edge) = (10.0, 2.0 * GUTTER_PAD);
+        assert_eq!(
+            gutter_width(5, column),
+            3.0 * column + edge,
+            "short files do not jump at 10 and 100"
+        );
+        assert_eq!(gutter_width(999, column), 3.0 * column + edge);
+        assert_eq!(gutter_width(1_000, column), 4.0 * column + edge);
+        assert_eq!(gutter_width(50_000, column), 5.0 * column + edge);
+    }
+
+    #[test]
+    fn the_number_text_ends_at_the_gutter_edge() {
+        // the number area is the gutter without its two margins
+        assert_eq!(number_width(1_000, 10.0), 40.0);
+    }
 
     #[test]
     fn the_visible_rows_are_the_ones_the_span_touches() {

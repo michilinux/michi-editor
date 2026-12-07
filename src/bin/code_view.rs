@@ -108,6 +108,8 @@ impl App {
         let style = Style {
             cursor: Color::from_rgb8(0xFF, 0x9F, 0x43),
             selection: Color::from_rgb8(0x52, 0x52, 0x53),
+            gutter_text: Color::from_rgb8(0xDF, 0xDF, 0xE0),
+            gutter_background: Color::from_rgb8(0x28, 0x28, 0x28),
         };
         let view = CodeView::new(
             &self.editor,
