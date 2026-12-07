@@ -4,7 +4,6 @@ mod config;
 mod encoding;
 mod files;
 mod find;
-mod history;
 mod palette;
 mod syntax;
 mod ui;
