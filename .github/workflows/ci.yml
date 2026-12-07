@@ -1,0 +1,63 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# a newer push to the same branch makes the older run pointless
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    # the release builds on the same image, so a problem there shows up here first
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ci-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ci-
+
+      - name: Formatting
+        run: cargo fmt --check
+
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Tests
+        run: cargo test --locked
+
+      # the packages are built here too, so a broken script fails a commit and not the first tag
+      - name: Packages
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends rpm
+          cargo build --release --locked
+          out=target/ci-packages
+          dist/package/tarball.sh target/release/michi-editor "$out"
+          dist/package/deb.sh target/release/michi-editor "$out"
+          dist/package/rpm.sh target/release/michi-editor "$out"
+          ls -l "$out"
+
+  # on a newer image than the build, which has a newer appstreamcli: the metadata uses `<developer id>`, from AppStream 1.0
+  metadata:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Desktop entry and AppStream metadata
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends desktop-file-utils appstream
+          desktop-file-validate dist/io.github.michilinux.MichiEditor.desktop
+          appstreamcli validate --no-net dist/io.github.michilinux.MichiEditor.metainfo.xml
