@@ -51,7 +51,7 @@ pub fn breaks(line: &str, cols: usize) -> Vec<usize> {
 }
 
 /// Where visual rows begin, for a document wrapped at `cols` (or not wrapped at all).
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct VisualRows {
     cols: Option<usize>,
     lines: usize,

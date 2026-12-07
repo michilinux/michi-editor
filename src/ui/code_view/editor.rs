@@ -7,7 +7,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::document::{Document, Position};
 use super::history::{Caret, Edit, History, Kind as StepKind, end_of};
-use super::wrap::breaks;
+use super::wrap::{VisualRows, breaks};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Motion {
@@ -78,6 +78,11 @@ pub struct Editor {
     want: Option<usize>,
     history: History,
     wrap: Option<usize>,
+    /// Where each logical line's visual rows begin. Kept here because the editor sees every edit,
+    /// the application asks where the cursor is, and the widget draws from it: one source for all.
+    rows: VisualRows,
+    /// The first line edited since `rows` was brought up to date.
+    rows_dirty: Option<usize>,
     preedit: Option<Preedit>,
     /// The edits the action being performed has made so far; they become one undo step.
     pending: Vec<Edit>,
@@ -85,16 +90,42 @@ pub struct Editor {
 
 impl Editor {
     pub fn new(doc: Document) -> Editor {
-        Editor {
+        let mut editor = Editor {
             doc,
             cursor: Position::default(),
             anchor: None,
             want: None,
             history: History::default(),
             wrap: None,
+            rows: VisualRows::new(),
+            rows_dirty: Some(0),
             preedit: None,
             pending: Vec::new(),
-        }
+        };
+        editor.sync_rows();
+        editor
+    }
+
+    pub fn wrap(&self) -> Option<usize> {
+        self.wrap
+    }
+
+    pub fn rows(&self) -> &VisualRows {
+        &self.rows
+    }
+
+    /// The visual row the cursor is in, counting from the top of the document.
+    pub fn cursor_row(&self) -> usize {
+        self.rows.row_of(&self.doc, self.cursor)
+    }
+
+    fn sync_rows(&mut self) {
+        let dirty = self.rows_dirty.take();
+        self.rows.sync(&self.doc, self.wrap, dirty);
+    }
+
+    fn touch_rows(&mut self, line: usize) {
+        self.rows_dirty = Some(self.rows_dirty.map_or(line, |d| d.min(line)));
     }
 
     pub fn document(&self) -> &Document {
@@ -133,6 +164,7 @@ impl Editor {
     pub fn perform(&mut self, action: Action) {
         if let Action::Wrap(cols) = action {
             self.wrap = cols;
+            self.sync_rows();
             return;
         }
         let before = Caret {
@@ -168,6 +200,7 @@ impl Editor {
         } else if !is_edit {
             self.history.close();
         }
+        self.sync_rows();
     }
 
     fn apply(&mut self, action: Action) {
@@ -223,6 +256,9 @@ impl Editor {
         for edit in step.edits.iter().rev() {
             replace(&mut self.doc, edit.at, &edit.inserted, &edit.removed);
         }
+        if let Some(line) = step.edits.iter().map(|e| e.at.line).min() {
+            self.rows_dirty = Some(self.rows_dirty.map_or(line, |d| d.min(line)));
+        }
         self.cursor = step.before.cursor;
         self.anchor = step.before.anchor;
         self.want = None;
@@ -232,6 +268,9 @@ impl Editor {
         let Some(step) = self.history.redo() else { return };
         for edit in &step.edits {
             replace(&mut self.doc, edit.at, &edit.removed, &edit.inserted);
+        }
+        if let Some(line) = step.edits.iter().map(|e| e.at.line).min() {
+            self.rows_dirty = Some(self.rows_dirty.map_or(line, |d| d.min(line)));
         }
         self.cursor = step.after;
         self.anchor = None;
@@ -246,6 +285,7 @@ impl Editor {
         let inserted = insert.replace('\r', "");
         self.doc.delete_range(start, end);
         let at = self.doc.insert_str(start, &inserted);
+        self.touch_rows(start.line);
         if !removed.is_empty() || !inserted.is_empty() {
             self.pending.push(Edit {
                 at: start,
@@ -1285,7 +1325,11 @@ mod tests {
         let mut e = wrapped("aaa bbb ccc dddddd", 7);
         at(&mut e, 0, 18);
         mv(&mut e, Motion::Up);
-        assert_eq!(cursor(&e), (0, 11), "before the hanging space, still on the row it came up to");
+        assert_eq!(
+            cursor(&e),
+            (0, 11),
+            "before the hanging space, still on the row it came up to"
+        );
     }
 
     #[test]
@@ -1366,5 +1410,50 @@ mod tests {
         preedit(&mut e, "に");
         e.perform(Action::Wrap(Some(40)));
         assert!(e.preedit().is_some());
+    }
+
+    #[test]
+    fn the_visual_rows_follow_edits_undo_and_redo() {
+        let mut e = wrapped("aaa bbb ccc ddd\nx", 7);
+        assert_eq!(e.rows().total(), 3, "two rows and one");
+        at(&mut e, 1, 1);
+        e.perform(Action::Paste("aaa bbb ccc".to_string()));
+        assert_eq!(e.rows().total(), 4, "the second line now wraps too");
+        undo(&mut e);
+        assert_eq!(e.rows().total(), 3);
+        redo(&mut e);
+        assert_eq!(e.rows().total(), 4);
+        e.perform(Action::Enter);
+        assert_eq!(e.rows().total(), 5, "a new, empty line is a row");
+    }
+
+    #[test]
+    fn the_visual_rows_follow_the_width() {
+        let mut e = editor(SENTENCE);
+        assert_eq!(e.rows().total(), 1);
+        e.perform(Action::Wrap(Some(7)));
+        assert_eq!(e.rows().total(), 2);
+        e.perform(Action::Wrap(Some(30)));
+        assert_eq!(e.rows().total(), 1);
+        e.perform(Action::Wrap(Some(7)));
+        e.perform(Action::Wrap(None));
+        assert_eq!(e.rows().total(), 1);
+        assert_eq!(e.wrap(), None);
+    }
+
+    #[test]
+    fn the_cursor_row_counts_the_rows_above_it() {
+        let mut e = wrapped("aaa bbb ccc ddd\nxyz uvw rst", 7);
+        assert_eq!(e.cursor_row(), 0);
+        at(&mut e, 0, 10);
+        assert_eq!(e.cursor_row(), 1);
+        at(&mut e, 1, 9);
+        assert_eq!(e.cursor_row(), 3);
+    }
+
+    #[test]
+    fn a_new_editor_has_one_row_per_line() {
+        let e = editor("a\nb\nc");
+        assert_eq!((e.rows().total(), e.cursor_row()), (3, 0));
     }
 }
