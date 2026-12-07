@@ -20,6 +20,8 @@ use iced::advanced::renderer;
 use iced::advanced::text::{self, Hit, Paragraph, Text};
 use iced::advanced::widget::{Tree, tree};
 use iced::advanced::{Shell, Widget, mouse};
+use unicode_segmentation::UnicodeSegmentation;
+
 use iced::keyboard::{self, Key, Modifiers, key::Named};
 use iced::widget::text::{Shaping, Wrapping};
 use iced::{Color, Element, Event, Font, Length, Pixels, Point, Rectangle, Size, alignment};
@@ -388,13 +390,12 @@ where
         stats::PEAK_LIVE.fetch_max(cache.len(), Relaxed);
 
         // Where, from the left of the text, the character at `byte` starts. The paragraph counts in
-        // grapheme clusters; characters are the same thing except for combining marks and emoji
-        // sequences, where the cursor lands a little off.
+        // grapheme clusters, and so does the editor, so a letter with an accent is one step.
         let x_of = |index: usize, byte: usize| -> f32 {
             let (Some(line), Some((_, paragraph))) = (doc.line(index), cache.rows.get(&index)) else {
                 return 0.0;
             };
-            let chars = line[..byte.min(line.len())].chars().count();
+            let chars = line[..byte.min(line.len())].graphemes(true).count();
             paragraph.grapheme_position(0, chars).map_or(0.0, |p| p.x)
         };
         let origin = |index: usize| Point::new(bounds.x + PAD, bounds.y + PAD + index as f32 * self.line_height);

@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 
 use code_view::widget::PAD;
 use code_view::{Action, CodeView, Document, Editor, Motion, Position, Style, stats};
+use unicode_segmentation::UnicodeSegmentation;
+
 use iced::widget::{Id, column, scrollable, text};
 use iced::{Color, Element, Font, Length, Size, Subscription, Task, Theme, window};
 
@@ -133,7 +135,7 @@ impl App {
                 self.editor
                     .document()
                     .line(cursor.line)
-                    .map_or(0, |l| l[..cursor.col].chars().count())
+                    .map_or(0, |l| l[..cursor.col].graphemes(true).count())
                     + 1
             ))
             .size(12),
@@ -148,7 +150,7 @@ impl App {
             .editor
             .document()
             .line(at.line)
-            .map_or(0, |l| l[..at.col].chars().count());
+            .map_or(0, |l| l[..at.col].graphemes(true).count());
         let (x, y) = (PAD + chars as f32 * COLUMN, PAD + at.line as f32 * LINE_HEIGHT);
         let mut offset = self.offset;
         if y < offset.y {

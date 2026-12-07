@@ -2,6 +2,8 @@
 //! widget turns key presses and mouse events into `Action`s, the application applies them.
 
 use super::document::{Document, Position};
+use unicode_segmentation::UnicodeSegmentation;
+
 use super::history::{Caret, Edit, History, Kind as StepKind, end_of};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -261,7 +263,7 @@ impl Editor {
         }
         let line = target as usize;
         let text = self.line(line);
-        let col = text.char_indices().nth(want).map_or(text.len(), |(i, _)| i);
+        let col = text.grapheme_indices(true).nth(want).map_or(text.len(), |(i, _)| i);
         Position::new(line, col)
     }
 
@@ -270,21 +272,22 @@ impl Editor {
     }
 
     fn chars_before(&self, at: Position) -> usize {
-        self.line(at.line)[..at.col].chars().count()
+        self.line(at.line)[..at.col].graphemes(true).count()
     }
 
-    /// The position one character back, or the end of the previous line.
+    /// The position one character back (a whole grapheme cluster: a letter with its accents, an emoji
+    /// sequence), or the end of the previous line.
     fn before(&self, at: Position) -> Position {
-        match self.line(at.line)[..at.col].chars().next_back() {
-            Some(c) => Position::new(at.line, at.col - c.len_utf8()),
+        match self.line(at.line)[..at.col].graphemes(true).next_back() {
+            Some(g) => Position::new(at.line, at.col - g.len()),
             None if at.line > 0 => Position::new(at.line - 1, self.line(at.line - 1).len()),
             None => at,
         }
     }
 
     fn after(&self, at: Position) -> Position {
-        match self.line(at.line)[at.col..].chars().next() {
-            Some(c) => Position::new(at.line, at.col + c.len_utf8()),
+        match self.line(at.line)[at.col..].graphemes(true).next() {
+            Some(g) => Position::new(at.line, at.col + g.len()),
             None if at.line + 1 < self.doc.line_count() => Position::new(at.line + 1, 0),
             None => at,
         }
@@ -966,5 +969,61 @@ mod tests {
         type_str(&mut e, &"x".repeat(5000));
         assert_eq!(e.undo_steps(), 1);
         assert!(e.history_bytes() < 10_000, "{}", e.history_bytes());
+    }
+
+    // "e" + combining acute: two scalars, one character on screen
+    const E_ACUTE: &str = "e\u{301}";
+    // man, ZWJ, woman, ZWJ, girl: five scalars, one emoji on screen
+    const FAMILY: &str = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+
+    #[test]
+    fn the_cursor_moves_over_a_combined_character_in_one_step() {
+        let mut e = editor(&format!("a{E_ACUTE}b"));
+        mv(&mut e, Motion::Right);
+        mv(&mut e, Motion::Right);
+        assert_eq!(cursor(&e), (0, 1 + E_ACUTE.len()));
+        mv(&mut e, Motion::Left);
+        assert_eq!(cursor(&e), (0, 1));
+    }
+
+    #[test]
+    fn the_cursor_moves_over_an_emoji_sequence_in_one_step() {
+        let mut e = editor(&format!("{FAMILY}x"));
+        mv(&mut e, Motion::Right);
+        assert_eq!(cursor(&e), (0, FAMILY.len()));
+        mv(&mut e, Motion::Left);
+        assert_eq!(cursor(&e), (0, 0));
+    }
+
+    #[test]
+    fn backspace_and_delete_remove_a_whole_character() {
+        let mut e = editor(&format!("a{E_ACUTE}{FAMILY}"));
+        mv(&mut e, Motion::DocEnd);
+        e.perform(Action::Backspace);
+        assert_eq!(text(&e), format!("a{E_ACUTE}"));
+        e.perform(Action::Backspace);
+        assert_eq!(text(&e), "a");
+        let mut e = editor(&format!("{FAMILY}{E_ACUTE}z"));
+        e.perform(Action::Delete);
+        assert_eq!(text(&e), format!("{E_ACUTE}z"));
+        e.perform(Action::Delete);
+        assert_eq!(text(&e), "z");
+    }
+
+    #[test]
+    fn undoing_the_removal_of_a_combined_character_restores_all_of_it() {
+        let mut e = editor(&format!("x{FAMILY}"));
+        mv(&mut e, Motion::DocEnd);
+        e.perform(Action::Backspace);
+        undo(&mut e);
+        assert_eq!(text(&e), format!("x{FAMILY}"));
+    }
+
+    #[test]
+    fn vertical_moves_count_characters_as_they_look() {
+        let mut e = editor(&format!("{E_ACUTE}{E_ACUTE}{E_ACUTE}\nabcdef"));
+        at(&mut e, 0, 2 * E_ACUTE.len());
+        mv(&mut e, Motion::Down);
+        assert_eq!(cursor(&e), (1, 2), "two characters in, not four scalars");
     }
 }
