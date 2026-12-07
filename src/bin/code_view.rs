@@ -68,6 +68,9 @@ struct EditBench {
     tick: u32,
     settled: bool,
     whole_text: String,
+    original: String,
+    final_text: String,
+    steps: usize,
     started: Instant,
     slowest_action: Duration,
 }
@@ -278,12 +281,15 @@ impl App {
             5 => (1, "E6 tras seleccionar todo y copiar"),
             6 => (1, "E7 tras pegar el documento entero"),
             7 => (1, "E8 tras borrar todo (documento vacío)"),
-            _ => (1, "E9 tras pegar de nuevo el documento"),
+            8 => (1, "E9 tras pegar de nuevo el documento"),
+            9 => (1, "E10 tras deshacer todo"),
+            _ => (1, "E11 tras rehacer todo"),
         };
         if bench.tick == 0 {
             match bench.stage {
                 0 => {
                     bench.whole_text = editor.document().text();
+                    bench.original = bench.whole_text.clone();
                     apply(
                         editor,
                         &mut slowest,
@@ -326,6 +332,45 @@ impl App {
                     &mut [Action::SelectAll, Action::Backspace].into_iter(),
                 ),
                 1 => {}
+                9 => {
+                    bench.final_text = editor.document().text();
+                    let (steps, bytes) = (editor.undo_steps(), editor.history_bytes());
+                    bench.steps = steps;
+                    let (mut slowest_undo, t) = (Duration::ZERO, Instant::now());
+                    while editor.undo_steps() > 0 {
+                        let step = Instant::now();
+                        editor.perform(Action::Undo);
+                        slowest_undo = slowest_undo.max(step.elapsed());
+                    }
+                    println!(
+                        "   deshacer {steps} pasos (historial: {} KiB): {:?}, el más lento {:?}",
+                        bytes / 1024,
+                        t.elapsed(),
+                        slowest_undo
+                    );
+                    println!(
+                        "   el texto vuelve al original: {}",
+                        editor.document().text() == bench.original
+                    );
+                }
+                10 => {
+                    let (mut slowest_redo, t) = (Duration::ZERO, Instant::now());
+                    for _ in 0..bench.steps {
+                        let step = Instant::now();
+                        editor.perform(Action::Redo);
+                        slowest_redo = slowest_redo.max(step.elapsed());
+                    }
+                    println!(
+                        "   rehacer {} pasos: {:?}, el más lento {:?}",
+                        bench.steps,
+                        t.elapsed(),
+                        slowest_redo
+                    );
+                    println!(
+                        "   el texto vuelve al final: {}",
+                        editor.document().text() == bench.final_text
+                    );
+                }
                 _ => {
                     let text = bench.whole_text.clone();
                     let t = Instant::now();
@@ -345,7 +390,7 @@ impl App {
             mem(label);
             bench.stage += 1;
             bench.tick = 0;
-            if bench.stage > 8 {
+            if bench.stage > 10 {
                 let draws = stats::DRAWS.load(Relaxed).max(1);
                 println!(
                     "acción más lenta: {:?} | draw: {} llamadas, media {:.0} us, max {:.0} us",
@@ -404,6 +449,9 @@ fn main() -> iced::Result {
                         tick: 0,
                         settled: false,
                         whole_text: String::new(),
+                        original: String::new(),
+                        final_text: String::new(),
+                        steps: 0,
                         started: Instant::now(),
                         slowest_action: Duration::ZERO,
                     }),
