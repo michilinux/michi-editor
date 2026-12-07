@@ -3,7 +3,9 @@
 #![allow(dead_code)]
 
 pub mod document;
+pub mod editor;
 pub mod widget;
 
-pub use document::Document;
+pub use document::{Document, Position};
+pub use editor::{Action, Editor, Motion};
 pub use widget::{CodeView, stats};
