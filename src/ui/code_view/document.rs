@@ -35,6 +35,19 @@ pub struct Document {
     longest: usize,
 }
 
+/// A place in the text: the logical line, and the byte offset inside it (always on a character boundary).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub struct Position {
+    pub line: usize,
+    pub col: usize,
+}
+
+impl Position {
+    pub const fn new(line: usize, col: usize) -> Position {
+        Position { line, col }
+    }
+}
+
 const BOM: &str = "\u{feff}";
 
 impl Default for Document {
@@ -130,6 +143,87 @@ impl Document {
         let mut out = Vec::new();
         self.write_to(&mut out).expect("writing to a Vec cannot fail");
         String::from_utf8(out).expect("lines are UTF-8")
+    }
+
+    /// The position after the last character.
+    pub fn end(&self) -> Position {
+        let line = self.lines.len() - 1;
+        Position::new(line, self.lines[line].len())
+    }
+
+    /// `at` moved to the nearest place that exists: an existing line, a column inside it, on a
+    /// character boundary.
+    pub fn clamp(&self, at: Position) -> Position {
+        let line = at.line.min(self.lines.len() - 1);
+        let text = &self.lines[line];
+        let mut col = at.col.min(text.len());
+        while !text.is_char_boundary(col) {
+            col -= 1;
+        }
+        Position::new(line, col)
+    }
+
+    /// Inserts `text`, which may span lines (`\r` is dropped), and returns the position after it.
+    pub fn insert_str(&mut self, at: Position, text: &str) -> Position {
+        let at = self.clamp(at);
+        let mut pieces = text.split('\n').map(|p| p.replace('\r', ""));
+        let first = pieces.next().unwrap_or_default();
+        let rest: Vec<String> = pieces.collect();
+        let line = &mut self.lines[at.line];
+        if rest.is_empty() {
+            line.insert_str(at.col, &first);
+            let end = Position::new(at.line, at.col + first.len());
+            self.grow(at.line);
+            return end;
+        }
+        let tail = line.split_off(at.col);
+        line.push_str(&first);
+        let last = rest.len() - 1;
+        let end = Position::new(at.line + rest.len(), rest[last].len());
+        let mut new_lines = rest;
+        new_lines[last].push_str(&tail);
+        self.lines.splice(at.line + 1..at.line + 1, new_lines);
+        for i in at.line..=end.line {
+            self.grow(i);
+        }
+        end
+    }
+
+    /// `longest` only ever grows: after deleting the longest line the horizontal scroll area stays as
+    /// wide as it was until the file is loaded again.
+    // ponytail: an exact value would be an O(lines) scan per edit of the longest line; recompute on load.
+    fn grow(&mut self, line: usize) {
+        self.longest = self.longest.max(self.lines[line].chars().count());
+    }
+
+    /// Removes everything between the two positions, given in either order.
+    pub fn delete_range(&mut self, a: Position, b: Position) {
+        let (a, b) = (self.clamp(a.min(b)), self.clamp(a.max(b)));
+        if a.line == b.line {
+            self.lines[a.line].replace_range(a.col..b.col, "");
+            return;
+        }
+        let tail = self.lines[b.line].split_off(b.col);
+        self.lines[a.line].truncate(a.col);
+        self.lines[a.line].push_str(&tail);
+        self.lines.drain(a.line + 1..=b.line);
+        self.grow(a.line);
+    }
+
+    /// The text between the two positions, given in either order, with `\n` between lines.
+    pub fn slice(&self, a: Position, b: Position) -> String {
+        let (a, b) = (self.clamp(a.min(b)), self.clamp(a.max(b)));
+        if a.line == b.line {
+            return self.lines[a.line][a.col..b.col].to_owned();
+        }
+        let mut out = String::from(&self.lines[a.line][a.col..]);
+        for line in &self.lines[a.line + 1..b.line] {
+            out.push('\n');
+            out.push_str(line);
+        }
+        out.push('\n');
+        out.push_str(&self.lines[b.line][..b.col]);
+        out
     }
 
     pub fn eol(&self) -> Eol {
@@ -233,5 +327,109 @@ mod tests {
         std::fs::write(&path, b"caf\xe9").unwrap();
         assert_eq!(Document::load(&path).unwrap_err().kind(), io::ErrorKind::InvalidData);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn doc(text: &str) -> Document {
+        Document::from_text(text)
+    }
+
+    #[test]
+    fn end_is_after_the_last_character() {
+        assert_eq!(doc("").end(), Position::new(0, 0));
+        assert_eq!(doc("ab\ncde").end(), Position::new(1, 3));
+        assert_eq!(doc("ab\n").end(), Position::new(0, 2));
+    }
+
+    #[test]
+    fn clamp_keeps_positions_inside_the_text_and_on_character_boundaries() {
+        let d = doc("añb\nx");
+        assert_eq!(d.clamp(Position::new(0, 99)), Position::new(0, 4));
+        assert_eq!(d.clamp(Position::new(9, 0)), Position::new(1, 0));
+        // byte 2 is the middle of the two bytes of ñ
+        assert_eq!(d.clamp(Position::new(0, 2)), Position::new(0, 1));
+    }
+
+    #[test]
+    fn inserting_inside_a_line() {
+        let mut d = doc("ac\n");
+        assert_eq!(d.insert_str(Position::new(0, 1), "b"), Position::new(0, 2));
+        assert_eq!(d.text(), "abc\n");
+    }
+
+    #[test]
+    fn inserting_text_with_newlines_splits_the_line() {
+        let mut d = doc("start end");
+        let end = d.insert_str(Position::new(0, 6), "one\ntwo\nthree ");
+        assert_eq!(end, Position::new(2, 6));
+        assert_eq!(d.text(), "start one\ntwo\nthree end");
+        assert_eq!(d.line_count(), 3);
+    }
+
+    #[test]
+    fn inserting_a_lone_newline_breaks_the_line_in_two() {
+        let mut d = doc("ab");
+        assert_eq!(d.insert_str(Position::new(0, 1), "\n"), Position::new(1, 0));
+        assert_eq!(d.text(), "a\nb");
+    }
+
+    #[test]
+    fn carriage_returns_in_inserted_text_are_dropped() {
+        let mut d = doc("");
+        d.insert_str(Position::new(0, 0), "a\r\nb");
+        assert_eq!(d.text(), "a\nb");
+    }
+
+    #[test]
+    fn inserting_grows_the_longest_line() {
+        let mut d = doc("ab");
+        d.insert_str(Position::new(0, 2), "cdef");
+        assert_eq!(d.longest_line_chars(), 6);
+    }
+
+    #[test]
+    fn deleting_inside_a_line() {
+        let mut d = doc("abcdef");
+        d.delete_range(Position::new(0, 4), Position::new(0, 1));
+        assert_eq!(d.text(), "aef");
+    }
+
+    #[test]
+    fn deleting_across_lines_joins_the_ends() {
+        let mut d = doc("one\ntwo\nthree\nfour");
+        d.delete_range(Position::new(0, 2), Position::new(2, 3));
+        assert_eq!(d.text(), "onee\nfour");
+        assert_eq!(d.line_count(), 2);
+    }
+
+    #[test]
+    fn deleting_a_newline_joins_two_lines() {
+        let mut d = doc("a\nb");
+        d.delete_range(Position::new(0, 1), Position::new(1, 0));
+        assert_eq!(d.text(), "ab");
+    }
+
+    #[test]
+    fn deleting_everything_leaves_one_empty_line() {
+        let mut d = doc("a\nb\nc");
+        d.delete_range(Position::new(0, 0), d.end());
+        assert_eq!(d.line_count(), 1);
+        assert_eq!(d.line(0), Some(""));
+    }
+
+    #[test]
+    fn slice_returns_the_text_between_two_positions() {
+        let d = doc("one\ntwo\nthree");
+        assert_eq!(d.slice(Position::new(0, 1), Position::new(2, 2)), "ne\ntwo\nth");
+        assert_eq!(d.slice(Position::new(1, 1), Position::new(1, 1)), "");
+        assert_eq!(d.slice(Position::new(1, 3), Position::new(0, 0)), "one\ntwo");
+    }
+
+    #[test]
+    fn edits_keep_multibyte_characters_intact() {
+        let mut d = doc("año");
+        d.insert_str(Position::new(0, 3), "ñ");
+        assert_eq!(d.text(), "añño");
+        d.delete_range(Position::new(0, 1), Position::new(0, 3));
+        assert_eq!(d.text(), "año");
     }
 }
