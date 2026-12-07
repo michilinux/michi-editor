@@ -26,11 +26,12 @@ fn is_space(grapheme: &str) -> bool {
 /// they end instead of starting the next one, so they may overhang the width.
 pub fn breaks(line: &str, cols: usize) -> Vec<usize> {
     let cols = cols.max(1);
-    // graphemes <= chars <= bytes: a line no longer than `cols` bytes fits without being scanned
-    if line.len() <= cols {
+    // columns <= bytes unless there are tabs, which take up to eight: a line no longer than `cols` bytes
+    // and without tabs fits without being scanned
+    if line.len() <= cols && !line.contains('\t') {
         return Vec::new();
     }
-    if line.is_ascii() {
+    if line.is_ascii() && !line.contains('\t') {
         breaks_ascii(line.as_bytes(), cols)
     } else {
         breaks_graphemes(line, cols)
@@ -73,8 +74,8 @@ fn breaks_graphemes(line: &str, cols: usize) -> Vec<usize> {
         // still moves forward
         let mut end = start;
         let mut used = 0;
-        while end < g.len() && (end == start || used + width::grapheme(g[end].1) <= cols) {
-            used += width::grapheme(g[end].1);
+        while end < g.len() && (end == start || width::advance(used, g[end].1) <= cols) {
+            used = width::advance(used, g[end].1);
             end += 1;
         }
         if end >= g.len() {
@@ -592,5 +593,17 @@ mod tests {
                 assert!(width::columns(row.trim_end()) <= cols, "cols {cols}: {row:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_tab_takes_the_columns_up_to_the_next_stop_when_filling_a_row() {
+        // "ab" and the tab fill eight columns; the second tab would pass ten, so it hangs like a space
+        assert_eq!(rows("ab\t\tcd", 10), ["ab\t\t", "cd"]);
+        assert_eq!(
+            rows("ab\tcd efgh", 10),
+            ["ab\tcd ", "efgh"],
+            "two more columns fit after the tab"
+        );
+        assert_eq!(rows("\ta", 8), ["\t", "a"]);
     }
 }

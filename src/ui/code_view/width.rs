@@ -12,12 +12,22 @@ pub fn grapheme(cluster: &str) -> usize {
     cluster.width().clamp(1, 2)
 }
 
-/// Columns of a piece of text.
+/// Where a cluster that starts at column `col` ends: a tab runs to the next multiple of 8, as the
+/// text layout draws it, and anything else is `grapheme` columns wide.
+pub fn advance(col: usize, cluster: &str) -> usize {
+    if cluster == "\t" {
+        col + 8 - col % 8
+    } else {
+        col + grapheme(cluster)
+    }
+}
+
+/// Columns of a piece of text that starts at the left edge of a row.
 pub fn columns(text: &str) -> usize {
-    if text.is_ascii() {
+    if text.is_ascii() && !text.contains('\t') {
         return text.len();
     }
-    text.graphemes(true).map(grapheme).sum()
+    text.graphemes(true).fold(0, advance)
 }
 
 #[cfg(test)]
@@ -60,8 +70,19 @@ mod tests {
     #[test]
     fn the_columns_of_text_are_the_sum_of_its_clusters() {
         let text = "a日e\u{301}\u{1F980}z";
-        let sum: usize = text.graphemes(true).map(grapheme).sum();
+        let sum: usize = text.graphemes(true).map(grapheme).sum(); // no tabs in this text
         assert_eq!(columns(text), sum);
         assert_eq!(sum, 1 + 2 + 1 + 2 + 1);
+    }
+
+    #[test]
+    fn a_tab_runs_to_the_next_multiple_of_eight() {
+        assert_eq!(columns("\t"), 8);
+        assert_eq!(columns("a\tb"), 9);
+        assert_eq!(columns("\t\tfoo"), 19);
+        assert_eq!(columns("日\t"), 8);
+        assert_eq!(advance(3, "\t"), 8);
+        assert_eq!(advance(8, "\t"), 16);
+        assert_eq!(advance(3, "日"), 5);
     }
 }

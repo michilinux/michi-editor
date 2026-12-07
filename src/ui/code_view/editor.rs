@@ -572,7 +572,7 @@ impl Editor {
 fn place(row: &str, want: usize) -> usize {
     let mut used = 0;
     for (at, cluster) in row.grapheme_indices(true) {
-        let next = used + width::grapheme(cluster);
+        let next = width::advance(used, cluster);
         if next > want {
             return at;
         }
@@ -1737,5 +1737,19 @@ mod tests {
             }
             .is_edit()
         );
+    }
+
+    #[test]
+    fn vertical_moves_count_a_tab_as_the_columns_it_takes() {
+        let mut e = editor("\tx\nabcdefghijkl");
+        at(&mut e, 0, 1); // after the tab: eight columns in
+        mv(&mut e, Motion::Down);
+        assert_eq!(cursor(&e), (1, 8));
+        at(&mut e, 1, 9);
+        mv(&mut e, Motion::Up);
+        assert_eq!(cursor(&e), (0, 2), "nine columns is after x");
+        at(&mut e, 1, 8);
+        mv(&mut e, Motion::Up);
+        assert_eq!(cursor(&e), (0, 1), "eight columns is right after the tab, not past x");
     }
 }
