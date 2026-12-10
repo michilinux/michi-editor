@@ -1,15 +1,66 @@
 # michi-editor
 
-A light, fast plain-text editor for configuration files (INI/CONF, TOML, JSON, YAML) and Markdown, for Michi Linux.
-Flat look, themed with Michi Carbonfox (dark and light). It draws on the CPU, so it needs no GPU drivers.
+A light, fast plain-text editor for configuration files (INI/CONF, TOML, JSON, YAML) and Markdown, made for
+Michi Linux. Flat look, themed with Michi Carbonfox (dark and light). It draws on the CPU, so it needs no GPU
+drivers.
 
-- Tabs, syntax highlighting, find and replace, line wrap, line numbers
-- Command palette (`Ctrl+P`), encoding detection, atomic saves
+## Features
+
+- Tabs, with a prompt before closing unsaved work
+- Syntax highlighting for INI/CONF, TOML, JSON, YAML and Markdown, picked from the file name
+- Find and replace (one match or all), with undo
+- Line numbers and word wrap, each toggled on its own
+- Command palette to reach every command and to pick the syntax, the encoding and the theme
+- Encoding detection (UTF-8, UTF-16, legacy code pages) with re-open and save as another encoding; line
+  endings (LF/CRLF) and byte order marks survive a round trip
+- Atomic saves: a failed write never leaves a half-written file
+- Input methods (IME), wide characters (CJK) and tabs are measured in screen columns
+- Binary files open read-only and cannot be written back
+
+## Keys
+
+| Key | Action |
+|---|---|
+| `Ctrl+P` | Command palette |
+| `Ctrl+O` / `Ctrl+N` | Open / new tab |
+| `Ctrl+S` / `Ctrl+Shift+S` | Save / save as |
+| `Ctrl+W` | Close tab |
+| `Ctrl+Tab` | Next tab |
+| `Ctrl+F` / `Ctrl+H` | Find / find and replace |
+| `Ctrl+Z` / `Ctrl+Y`, `Ctrl+Shift+Z` | Undo / redo |
+| `Ctrl+A`, `Ctrl+C`, `Ctrl+X`, `Ctrl+V` | Select all, copy, cut, paste |
+| `Ctrl+K` | Change syntax |
+| `Ctrl+L` | Show or hide line numbers |
+| `Alt+Z` | Toggle word wrap |
+| `Alt+T` | Change theme |
+| `Tab` | Insert four spaces |
+
+## Large files
+
+The text area is a custom widget (`src/ui/code_view`) that lays out and draws only the rows near the viewport,
+so memory follows the window and not the file. Opening a 50,000-line file takes about 26 MB and 0.1 s, against
+757 MB and 2.6 s with iced's stock `text_editor`. Highlighting, wrapping and the undo history are incremental
+too. One limit: a single line of a megabyte is heavy without word wrap (about 300 MB); turn wrap on (`Alt+Z`).
 
 ## Build
 
     cargo build --release
     just install    # to ~/.local
+
+Other recipes: `just run`, `just dev`, `just test`, `just fmt`, `just lint`, `just check` (lint and tests).
+
+## Settings
+
+Kept in `$XDG_CONFIG_HOME/michi-editor/config.toml` (or `~/.config/michi-editor/config.toml`) as plain
+`key = "value"` lines:
+
+    theme = "dark"          # or "light"
+    font = "Noto Sans Mono" # any installed monospace family
+
+## Behaviour worth knowing
+
+- The cursor cannot go to an empty line after a file's final newline; the newline is kept when you save.
+- Replace all that removes the final newline gets it back on save.
 
 ## License
 
