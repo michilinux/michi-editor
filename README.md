@@ -1,4 +1,8 @@
-# michi-editor
+<p align="center">
+  <img src="assets/logo.svg" width="112" alt="michi-editor logo">
+</p>
+
+<h1 align="center">michi-editor</h1>
 
 A light, fast plain-text editor for configuration files (INI/CONF, TOML, JSON, YAML) and Markdown, made for
 Michi Linux. Flat look, themed with Michi Carbonfox (dark and light). It draws on the CPU, so it needs no GPU
