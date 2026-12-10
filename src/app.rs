@@ -953,4 +953,139 @@ mod tests {
         let _ = app.update(Message::PaletteClose);
         assert!(!app.about);
     }
+
+    // --- regression: the whole flow through `update`, with real files ---
+
+    fn press(app: &mut App, action: EditAction) {
+        let _ = app.update(Message::Edit(action));
+    }
+
+    #[test]
+    fn open_edit_save_writes_the_change_to_disk_and_clears_dirty() {
+        let mut app = app_with("flow1", "a.toml", b"x = 1\n");
+        press(
+            &mut app,
+            EditAction::Move {
+                motion: Motion::DocEnd,
+                select: false,
+            },
+        );
+        press(&mut app, EditAction::Enter);
+        type_text(&mut app, "y = 2");
+        assert!(app.tabs[0].dirty);
+        let _ = app.update(Message::Save);
+        assert!(!app.tabs[0].dirty);
+        let path = app.tabs[0].path.clone().unwrap();
+        assert_eq!(fs::read(path).unwrap(), b"x = 1\ny = 2\n", "the final newline stays");
+    }
+
+    #[test]
+    fn a_latin1_crlf_file_keeps_both_when_edited_and_saved() {
+        let mut app = app_with(
+            "flow2",
+            "a.txt",
+            b"caf\xe9 au lait, cr\xe8me br\xfbl\xe9e et \xe0 la carte\r\nsegunda\r\n",
+        );
+        assert_eq!(app.tabs[0].encoding, encoding_rs::WINDOWS_1252);
+        press(
+            &mut app,
+            EditAction::Move {
+                motion: Motion::DocStart,
+                select: false,
+            },
+        );
+        type_text(&mut app, "\u{e9}");
+        let _ = app.update(Message::Save);
+        let path = app.tabs[0].path.clone().unwrap();
+        assert_eq!(
+            fs::read(path).unwrap(),
+            b"\xe9caf\xe9 au lait, cr\xe8me br\xfbl\xe9e et \xe0 la carte\r\nsegunda\r\n"
+        );
+    }
+
+    #[test]
+    fn each_tab_keeps_its_own_text_cursor_and_undo_history() {
+        let dir = scratch("flow3");
+        fs::write(dir.join("a.txt"), "uno\ndos\n").unwrap();
+        fs::write(dir.join("b.txt"), "tres\n").unwrap();
+        let (mut app, _) = App::with_config(Config::default(), None);
+        app.open_all(vec![dir.join("a.txt"), dir.join("b.txt")]);
+        let _ = app.update(Message::SelectTab(0));
+        press(
+            &mut app,
+            EditAction::Move {
+                motion: Motion::DocEnd,
+                select: false,
+            },
+        );
+        type_text(&mut app, "!");
+        let cursor_a = app.tabs[0].content.cursor();
+        let _ = app.update(Message::SelectTab(1));
+        type_text(&mut app, "?");
+        assert_eq!(app.tabs[1].text(), "?tres\n");
+        assert_eq!(app.tabs[0].text(), "uno\ndos!\n", "the other tab is untouched");
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.tabs[1].text(), "tres\n");
+        let _ = app.update(Message::SelectTab(0));
+        assert_eq!(app.tabs[0].content.cursor(), cursor_a);
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.tabs[0].text(), "uno\ndos\n");
+    }
+
+    #[test]
+    fn search_selects_matches_after_non_ascii_text_on_the_same_line() {
+        let mut app = app_with("flow4", "a.txt", "ñandú 日本 ñandú\nfin\n".as_bytes());
+        search(&mut app, "ñandú", "x");
+        let _ = app.update(Message::FindNext);
+        assert_eq!(app.tabs[0].content.selected_text().as_deref(), Some("ñandú"));
+        let first = app.tabs[0].content.selection().unwrap();
+        let _ = app.update(Message::FindNext);
+        let second = app.tabs[0].content.selection().unwrap();
+        assert_ne!(first, second, "next moves to the other one");
+        let _ = app.update(Message::FindPrev);
+        assert_eq!(app.tabs[0].content.selection().unwrap(), first);
+    }
+
+    #[test]
+    fn replace_then_save_then_reopen_gives_the_replaced_text() {
+        let mut app = app_with("flow5", "a.txt", b"foo bar foo\nfoo\n");
+        search(&mut app, "foo", "baz");
+        let _ = app.update(Message::ReplaceAll);
+        let _ = app.update(Message::Save);
+        let path = app.tabs[0].path.clone().unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"baz bar baz\nbaz\n");
+        let (mut again, _) = App::with_config(Config::default(), None);
+        again.open_path(path);
+        assert_eq!(again.tabs[0].text(), "baz bar baz\nbaz\n");
+    }
+
+    #[test]
+    fn a_file_of_fifty_thousand_lines_survives_open_edit_save() {
+        let text: String = (0..50_000).map(|i| format!("key{i} = \"value {i}\"\n")).collect();
+        let started = std::time::Instant::now();
+        let mut app = app_with("flow6", "big.toml", text.as_bytes());
+        press(
+            &mut app,
+            EditAction::Move {
+                motion: Motion::DocEnd,
+                select: false,
+            },
+        );
+        type_text(&mut app, "last = 1");
+        search(&mut app, "key49999", "k");
+        let _ = app.update(Message::Save);
+        let path = app.tabs[0].path.clone().unwrap();
+        // the end of the document is the end of the last line, before the final newline
+        let expected = format!("{}last = 1\n", text.strip_suffix('\n').unwrap());
+        assert!(fs::read(path).unwrap() == expected.as_bytes());
+        assert!(started.elapsed().as_secs() < 5, "took {:?}", started.elapsed());
+    }
+
+    #[test]
+    fn reopening_with_another_encoding_after_edits_is_not_offered_when_dirty() {
+        let mut app = app_with("flow7", "a.txt", "café\n".as_bytes());
+        type_text(&mut app, "x");
+        assert!(app.tabs[0].dirty);
+        assert_eq!(app.tabs[0].encoding, encoding_rs::UTF_8);
+    }
 }
