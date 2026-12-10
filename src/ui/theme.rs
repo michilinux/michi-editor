@@ -24,6 +24,9 @@ pub struct Palette {
     /// The identity orange mixed into the surface (20% on dark, 25% on light): the selected row.
     pub accent_tint: Color,
     pub selection: Color,
+    /// The line numbers: the palette's active grey on dark; on light that grey would nearly vanish, so
+    /// the dim text colour.
+    pub gutter: Color,
     pub hover: Color,
     pub string: Color,
     pub number: Color,
@@ -46,6 +49,7 @@ impl Palette {
                 error: Color::from_rgb8(0xEE, 0x53, 0x96),
                 accent_tint: Color::from_rgb8(0x53, 0x40, 0x2D),
                 selection: Color::from_rgb8(0x52, 0x52, 0x53),
+                gutter: Color::from_rgb8(0x52, 0x52, 0x53),
                 hover: Color::from_rgb8(0x2A, 0x2A, 0x2A),
                 string: Color::from_rgb8(0x25, 0xBE, 0x6A),
                 number: Color::from_rgb8(0x78, 0xA9, 0xFF),
@@ -62,6 +66,7 @@ impl Palette {
                 error: Color::from_rgb8(0xD9, 0x36, 0x78),
                 accent_tint: Color::from_rgb8(0xFF, 0xE7, 0xD0),
                 selection: Color::from_rgb8(0xD8, 0xD8, 0xD4),
+                gutter: Color::from_rgb8(0x62, 0x62, 0x62),
                 hover: Color::from_rgb8(0xE5, 0xE5, 0xE2),
                 string: Color::from_rgb8(0x16, 0x86, 0x4A),
                 number: Color::from_rgb8(0x28, 0x68, 0xB2),
@@ -78,6 +83,12 @@ impl Palette {
             Kind::Key => self.accent_text,
             Kind::Heading => self.heading,
         }
+    }
+
+    /// `kind_color` for every `Kind`, in the order the code view indexes them.
+    pub fn kind_colors(&self) -> [Color; 6] {
+        use Kind::*;
+        [Comment, String, Number, Key, Heading, Punct].map(|k| self.kind_color(k))
     }
 
     pub fn edge(&self) -> Border {
@@ -99,5 +110,15 @@ mod tests {
         assert_eq!(dark.accent_text, dark.accent);
         assert_ne!(light.accent_text, light.accent);
         assert_eq!(light.kind_color(Kind::Key), light.accent_text);
+        for kind in [
+            Kind::Comment,
+            Kind::String,
+            Kind::Number,
+            Kind::Key,
+            Kind::Heading,
+            Kind::Punct,
+        ] {
+            assert_eq!(light.kind_colors()[kind as usize], light.kind_color(kind));
+        }
     }
 }

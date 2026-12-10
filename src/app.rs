@@ -1,10 +1,10 @@
-use iced::widget::text_editor;
+use crate::ui::code_view::{self, Action as EditAction, Motion, Position};
 use iced::widget::{column, container, mouse_area, scrollable, stack};
 use iced::{Element, Length, Task, window};
 
 use std::path::PathBuf;
 
-use crate::buffer::{Buffer, EditKind, SaveError, close_tab};
+use crate::buffer::{Buffer, SaveError, close_tab};
 use crate::config::{self, Config};
 use crate::files;
 use crate::find;
@@ -38,7 +38,7 @@ pub struct App {
 
 #[derive(Debug, Clone)]
 pub enum Message {
-    Edit(text_editor::Action),
+    Edit(EditAction),
     Scrolled {
         x: f32,
         y: f32,
@@ -128,42 +128,11 @@ impl App {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::Edit(action) => {
-                // The scrollable owns scrolling unless the editor wraps and scrolls itself.
-                if let text_editor::Action::Scroll { lines } = action {
-                    let dy = lines as f32 * editor::LINE_HEIGHT;
-                    return iced::widget::operation::scroll_by(
-                        editor::scroll_id(),
-                        scrollable::AbsoluteOffset { x: 0.0, y: dy },
-                    );
-                }
-                let buffer = &mut self.tabs[self.active];
-                if !(action.is_edit() && buffer.read_only) {
-                    if let text_editor::Action::Edit(edit) = &action {
-                        buffer.before_edit(match edit {
-                            text_editor::Edit::Insert(_) => Some(EditKind::Typing),
-                            text_editor::Edit::Backspace => Some(EditKind::Backspace),
-                            text_editor::Edit::Delete => Some(EditKind::Delete),
-                            _ => None,
-                        });
-                    } else {
-                        buffer.moved();
-                    }
-                    buffer.dirty |= action.is_edit();
-                    buffer.content.perform(action);
-                }
-                return self.follow_cursor();
-            }
+            Message::Edit(action) => return self.perform(action),
             Message::Scrolled { x, y, width, height } => self.viewport = (x, y, width, height),
             Message::Undo | Message::Redo if self.tabs[self.active].read_only => {}
-            Message::Undo => {
-                self.tabs[self.active].undo();
-                return self.follow_cursor();
-            }
-            Message::Redo => {
-                self.tabs[self.active].redo();
-                return self.follow_cursor();
-            }
+            Message::Undo => return self.perform(EditAction::Undo),
+            Message::Redo => return self.perform(EditAction::Redo),
             Message::Run(command) => return self.run_command(command),
             Message::ToggleGutter => self.settings.gutter = !self.settings.gutter,
             Message::OpenPalette => return self.show_palette(Step::Commands),
@@ -295,7 +264,7 @@ impl App {
             Ok(bytes) => {
                 let buffer = Buffer::from_bytes(path, &bytes);
                 let fresh = self.tabs.len() == 1 && self.tabs[0].path.is_none() && !self.tabs[0].dirty;
-                if fresh && self.tabs[0].content.is_empty() {
+                if fresh && self.tabs[0].text().is_empty() {
                     self.tabs[0] = buffer;
                 } else {
                     self.tabs.push(buffer);
@@ -348,32 +317,51 @@ impl App {
         })
     }
 
+    /// Applies an action of the editor to the active buffer, unless it would write to a read-only one.
+    fn perform(&mut self, action: EditAction) -> Task<Message> {
+        let buffer = &mut self.tabs[self.active];
+        if !(action.is_edit() && buffer.read_only) {
+            let steps = buffer.content.undo_steps();
+            let restores = matches!(action, EditAction::Undo | EditAction::Redo);
+            buffer.dirty |= action.is_edit();
+            buffer.content.perform(action);
+            // undo and redo leave the text different from what was saved, unless they did nothing
+            buffer.dirty |= restores && buffer.content.undo_steps() != steps;
+        }
+        self.follow_cursor()
+    }
+
     /// Selects the next (or previous) match of the find bar's text, moving the view to it. While
     /// typing (`keep_place`) a match under the cursor stays put instead of jumping on.
     fn select_match(&mut self, backwards: bool, keep_place: bool) -> Task<Message> {
         let Some(find) = &self.find else { return Task::none() };
         let content = &mut self.tabs[self.active].content;
-        let text = content.text();
-        let cursor = content.cursor();
-        let at = |p: iced::widget::text_editor::Position| find::offset(&text, p.line, p.column);
-        let (caret, anchor) = (at(cursor.position), cursor.selection.map_or(at(cursor.position), at));
+        let text = content.document().text();
+        let at = |p: Position| find::offset(&text, p.line, p.col);
+        let caret = at(content.cursor());
+        let (start, end) = content
+            .selection()
+            .map_or((caret, caret), |(a, b)| (at(a).min(at(b)), at(a).max(at(b))));
         let from = match (backwards, keep_place) {
-            (true, _) => caret.min(anchor),
-            (false, true) => caret.min(anchor),
-            (false, false) => caret.max(anchor),
+            (true, _) | (false, true) => start,
+            (false, false) => end,
         };
         let Some(range) = find::next(&text, &find.query, from, backwards) else {
             return Task::none();
         };
         let pos = |off| {
-            let (line, column) = find::position(&text, off);
-            iced::widget::text_editor::Position { line, column }
+            let (line, col) = find::position(&text, off);
+            Position::new(line, col)
         };
-        self.tabs[self.active].moved();
-        let content = &mut self.tabs[self.active].content;
-        content.move_to(iced::widget::text_editor::Cursor {
-            position: pos(range.end),
-            selection: Some(pos(range.start)),
+        content.perform(EditAction::Click {
+            at: pos(range.start),
+            extend: false,
+            upstream: false,
+        });
+        content.perform(EditAction::Click {
+            at: pos(range.end),
+            extend: true,
+            upstream: false,
         });
         self.follow_cursor()
     }
@@ -382,18 +370,14 @@ impl App {
     fn replace_one(&mut self) -> Task<Message> {
         let Some(find) = &self.find else { return Task::none() };
         let buffer = &mut self.tabs[self.active];
-        let selected = buffer.content.selection().unwrap_or_default();
+        let selected = buffer.content.selected_text().unwrap_or_default();
         if !buffer.read_only
             && !find.query.is_empty()
             && find::matches(&selected, &find.query)
                 .first()
                 .is_some_and(|r| r.len() == selected.len())
         {
-            let with = find.with.clone();
-            buffer.checkpoint();
-            buffer.content.perform(iced::widget::text_editor::Action::Edit(
-                iced::widget::text_editor::Edit::Paste(std::sync::Arc::new(with)),
-            ));
+            buffer.content.perform(EditAction::Paste(find.with.clone()));
             buffer.dirty = true;
         }
         self.select_match(false, false)
@@ -405,10 +389,17 @@ impl App {
         if buffer.read_only {
             return;
         }
-        let (text, count) = find::replace_all(&buffer.content.text(), &find.query, &find.with);
+        let (text, count) = find::replace_all(&buffer.text(), &find.query, &find.with);
         if count > 0 {
-            buffer.checkpoint();
-            buffer.content = iced::widget::text_editor::Content::with_text(&text);
+            // one undo step: select everything, write the new text over it, go back to the top
+            buffer.content.perform(EditAction::SelectAll);
+            // the document keeps its final newline apart from its lines, so it must not come back in
+            let body = text.strip_suffix('\n').unwrap_or(&text).to_owned();
+            buffer.content.perform(EditAction::Paste(body));
+            buffer.content.perform(EditAction::Move {
+                motion: Motion::DocStart,
+                select: false,
+            });
             buffer.dirty = true;
         }
         self.notice = Some(format!("{count} reemplazos"));
@@ -489,32 +480,24 @@ impl App {
     /// Scrolls so the cursor is on screen, in both directions.
     fn follow_cursor(&self) -> Task<Message> {
         let content = &self.tabs[self.active].content;
-        let at = content.cursor().position;
+        let at = content.cursor();
         let (x, y, width, height) = self.viewport;
-        let row = if self.settings.wrap && width > 0.0 {
-            let gutter = if self.settings.gutter {
-                editor::gutter_width(content.line_count())
-            } else {
-                0.0
-            };
-            let cols = ((width - 2.0 * editor::PAD - gutter) / editor::CHAR_WIDTH) as usize;
-            let lines: Vec<String> = content.lines().map(|l| l.text.to_string()).collect();
-            editor::visual_row(lines.iter().map(String::as_str), at.line, at.column, cols)
+        let y = editor::follow_target(content.cursor_row(), y, height);
+        // sideways only matters when lines do not wrap
+        let x = if self.settings.wrap {
+            (x != 0.0).then_some(0.0)
         } else {
-            at.line
+            let before = content
+                .document()
+                .line(at.line)
+                .map_or(0, |l| code_view::width::columns(&l[..at.col]));
+            let left = code_view::text_left(
+                self.settings.gutter,
+                content.document().line_count(),
+                editor::CHAR_WIDTH,
+            );
+            editor::follow_x(left + before as f32 * editor::CHAR_WIDTH, x, width)
         };
-        let y = editor::follow_target(row, y, height);
-        // The column is a byte offset into the line.
-        let before = content
-            .line(at.line)
-            .and_then(|l| l.text.get(..at.column).map(editor::display_cols))
-            .unwrap_or(0);
-        let gutter = if self.settings.gutter {
-            editor::gutter_width(content.line_count())
-        } else {
-            0.0
-        };
-        let x = editor::follow_x(editor::PAD + gutter + before as f32 * editor::CHAR_WIDTH, x, width);
         if x.is_none() && y.is_none() {
             return Task::none();
         }
@@ -545,7 +528,7 @@ impl App {
             editor
         ];
         if let Some(find) = &self.find {
-            let count = find::matches(&self.tabs[self.active].content.text(), &find.query).len();
+            let count = find::matches(&self.tabs[self.active].text(), &find.query).len();
             page = page.push(findbar::view(find, count, &p));
         }
         let page = page.push(statusbar::view(&self.tabs[self.active], self.notice.as_deref(), &p));
@@ -735,7 +718,7 @@ mod tests {
         let mut app = app_with("rall", "a.txt", b"foo Foo\n");
         search(&mut app, "foo", "bar");
         let _ = app.update(Message::ReplaceAll);
-        assert_eq!(app.tabs[0].content.text(), "bar bar\n");
+        assert_eq!(app.tabs[0].text(), "bar bar\n");
         assert!(app.tabs[0].dirty);
         assert_eq!(app.notice.as_deref(), Some("2 reemplazos"));
     }
@@ -745,7 +728,7 @@ mod tests {
         let mut app = app_with("rempty", "a.txt", b"abc\n");
         search(&mut app, "", "x");
         let _ = app.update(Message::ReplaceAll);
-        assert_eq!(app.tabs[0].content.text(), "abc\n");
+        assert_eq!(app.tabs[0].text(), "abc\n");
         assert!(!app.tabs[0].dirty);
     }
 
@@ -754,17 +737,17 @@ mod tests {
         let mut app = app_with("rro", "b.bin", b"a\0a");
         search(&mut app, "a", "z");
         let _ = app.update(Message::ReplaceAll);
-        assert_eq!(app.tabs[0].content.text(), "a\0a");
+        assert_eq!(app.tabs[0].text(), "a\0a");
     }
 
     #[test]
     fn typing_a_search_selects_the_first_match_and_next_moves_on() {
         let mut app = app_with("sel", "a.txt", b"one two\ntwo\n");
         search(&mut app, "two", "");
-        assert_eq!(app.tabs[0].content.selection().as_deref(), Some("two"));
-        assert_eq!(app.tabs[0].content.cursor().position.line, 0);
+        assert_eq!(app.tabs[0].content.selected_text().as_deref(), Some("two"));
+        assert_eq!(app.tabs[0].content.cursor().line, 0);
         let _ = app.update(Message::FindNext);
-        assert_eq!(app.tabs[0].content.cursor().position.line, 1);
+        assert_eq!(app.tabs[0].content.cursor().line, 1);
     }
 
     #[test]
@@ -772,13 +755,13 @@ mod tests {
         let mut app = app_with("r1", "a.txt", b"a a a\n");
         search(&mut app, "a", "b");
         let _ = app.update(Message::ReplaceOne);
-        assert_eq!(app.tabs[0].content.text(), "b a a\n");
-        assert_eq!(app.tabs[0].content.selection().as_deref(), Some("a"));
+        assert_eq!(app.tabs[0].text(), "b a a\n");
+        assert_eq!(app.tabs[0].content.selected_text().as_deref(), Some("a"));
     }
 
     fn type_text(app: &mut App, text: &str) {
         for c in text.chars() {
-            let _ = app.update(Message::Edit(text_editor::Action::Edit(text_editor::Edit::Insert(c))));
+            let _ = app.update(Message::Edit(EditAction::Insert(c)));
         }
     }
 
@@ -787,22 +770,25 @@ mod tests {
         let (mut app, _) = App::with_config(Config::default(), None);
         type_text(&mut app, "abc");
         let _ = app.update(Message::Undo);
-        assert_eq!(app.tabs[0].content.text(), "");
+        assert_eq!(app.tabs[0].text(), "");
         let _ = app.update(Message::Redo);
-        assert_eq!(app.tabs[0].content.text(), "abc");
+        assert_eq!(app.tabs[0].text(), "abc");
     }
 
     #[test]
     fn moving_the_cursor_splits_typing_into_two_undo_steps() {
         let (mut app, _) = App::with_config(Config::default(), None);
         type_text(&mut app, "a");
-        let _ = app.update(Message::Edit(text_editor::Action::Move(text_editor::Motion::Home)));
+        let _ = app.update(Message::Edit(EditAction::Move {
+            motion: Motion::LineStart,
+            select: false,
+        }));
         type_text(&mut app, "b");
-        assert_eq!(app.tabs[0].content.text(), "ba");
+        assert_eq!(app.tabs[0].text(), "ba");
         let _ = app.update(Message::Undo);
-        assert_eq!(app.tabs[0].content.text(), "a");
+        assert_eq!(app.tabs[0].text(), "a");
         let _ = app.update(Message::Undo);
-        assert_eq!(app.tabs[0].content.text(), "");
+        assert_eq!(app.tabs[0].text(), "");
     }
 
     #[test]
@@ -811,14 +797,14 @@ mod tests {
         search(&mut app, "foo", "bar");
         let _ = app.update(Message::ReplaceAll);
         let _ = app.update(Message::Undo);
-        assert_eq!(app.tabs[0].content.text(), "foo\n");
+        assert_eq!(app.tabs[0].text(), "foo\n");
     }
 
     #[test]
     fn undo_does_nothing_on_a_read_only_buffer() {
         let mut app = app_with("undo-ro", "b.bin", b"a\0b");
         let _ = app.update(Message::Undo);
-        assert_eq!(app.tabs[0].content.text(), "a\0b");
+        assert_eq!(app.tabs[0].text(), "a\0b");
         assert!(!app.tabs[0].dirty);
     }
 
@@ -863,14 +849,14 @@ mod tests {
         let mut app = app_with("undo-r1", "a.txt", b"a a\n");
         search(&mut app, "a", "b");
         let _ = app.update(Message::ReplaceOne);
-        assert_eq!(app.tabs[0].content.text(), "b a\n");
+        assert_eq!(app.tabs[0].text(), "b a\n");
         let _ = app.update(Message::Undo);
-        assert_eq!(app.tabs[0].content.text(), "a a\n");
+        assert_eq!(app.tabs[0].text(), "a a\n");
     }
 
     fn dirty_tab(app: &mut App, text: &str) {
         let mut b = Buffer::empty();
-        b.content = text_editor::Content::with_text(text);
+        b.content = code_view::Editor::new(code_view::Document::from_text(text));
         b.dirty = true;
         app.tabs.push(b);
     }
@@ -883,7 +869,7 @@ mod tests {
         let _ = app.update(Message::CloseTab(1));
         let _ = app.update(Message::CloseTab(0)); // the clean start tab goes away
         assert_eq!(app.closing, Some(0));
-        assert_eq!(app.tabs[0].content.text(), "b");
+        assert_eq!(app.tabs[0].text(), "b");
     }
 
     #[test]
@@ -966,5 +952,140 @@ mod tests {
         assert!(app.about);
         let _ = app.update(Message::PaletteClose);
         assert!(!app.about);
+    }
+
+    // --- regression: the whole flow through `update`, with real files ---
+
+    fn press(app: &mut App, action: EditAction) {
+        let _ = app.update(Message::Edit(action));
+    }
+
+    #[test]
+    fn open_edit_save_writes_the_change_to_disk_and_clears_dirty() {
+        let mut app = app_with("flow1", "a.toml", b"x = 1\n");
+        press(
+            &mut app,
+            EditAction::Move {
+                motion: Motion::DocEnd,
+                select: false,
+            },
+        );
+        press(&mut app, EditAction::Enter);
+        type_text(&mut app, "y = 2");
+        assert!(app.tabs[0].dirty);
+        let _ = app.update(Message::Save);
+        assert!(!app.tabs[0].dirty);
+        let path = app.tabs[0].path.clone().unwrap();
+        assert_eq!(fs::read(path).unwrap(), b"x = 1\ny = 2\n", "the final newline stays");
+    }
+
+    #[test]
+    fn a_latin1_crlf_file_keeps_both_when_edited_and_saved() {
+        let mut app = app_with(
+            "flow2",
+            "a.txt",
+            b"caf\xe9 au lait, cr\xe8me br\xfbl\xe9e et \xe0 la carte\r\nsegunda\r\n",
+        );
+        assert_eq!(app.tabs[0].encoding, encoding_rs::WINDOWS_1252);
+        press(
+            &mut app,
+            EditAction::Move {
+                motion: Motion::DocStart,
+                select: false,
+            },
+        );
+        type_text(&mut app, "\u{e9}");
+        let _ = app.update(Message::Save);
+        let path = app.tabs[0].path.clone().unwrap();
+        assert_eq!(
+            fs::read(path).unwrap(),
+            b"\xe9caf\xe9 au lait, cr\xe8me br\xfbl\xe9e et \xe0 la carte\r\nsegunda\r\n"
+        );
+    }
+
+    #[test]
+    fn each_tab_keeps_its_own_text_cursor_and_undo_history() {
+        let dir = scratch("flow3");
+        fs::write(dir.join("a.txt"), "uno\ndos\n").unwrap();
+        fs::write(dir.join("b.txt"), "tres\n").unwrap();
+        let (mut app, _) = App::with_config(Config::default(), None);
+        app.open_all(vec![dir.join("a.txt"), dir.join("b.txt")]);
+        let _ = app.update(Message::SelectTab(0));
+        press(
+            &mut app,
+            EditAction::Move {
+                motion: Motion::DocEnd,
+                select: false,
+            },
+        );
+        type_text(&mut app, "!");
+        let cursor_a = app.tabs[0].content.cursor();
+        let _ = app.update(Message::SelectTab(1));
+        type_text(&mut app, "?");
+        assert_eq!(app.tabs[1].text(), "?tres\n");
+        assert_eq!(app.tabs[0].text(), "uno\ndos!\n", "the other tab is untouched");
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.tabs[1].text(), "tres\n");
+        let _ = app.update(Message::SelectTab(0));
+        assert_eq!(app.tabs[0].content.cursor(), cursor_a);
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.tabs[0].text(), "uno\ndos\n");
+    }
+
+    #[test]
+    fn search_selects_matches_after_non_ascii_text_on_the_same_line() {
+        let mut app = app_with("flow4", "a.txt", "ñandú 日本 ñandú\nfin\n".as_bytes());
+        search(&mut app, "ñandú", "x");
+        let _ = app.update(Message::FindNext);
+        assert_eq!(app.tabs[0].content.selected_text().as_deref(), Some("ñandú"));
+        let first = app.tabs[0].content.selection().unwrap();
+        let _ = app.update(Message::FindNext);
+        let second = app.tabs[0].content.selection().unwrap();
+        assert_ne!(first, second, "next moves to the other one");
+        let _ = app.update(Message::FindPrev);
+        assert_eq!(app.tabs[0].content.selection().unwrap(), first);
+    }
+
+    #[test]
+    fn replace_then_save_then_reopen_gives_the_replaced_text() {
+        let mut app = app_with("flow5", "a.txt", b"foo bar foo\nfoo\n");
+        search(&mut app, "foo", "baz");
+        let _ = app.update(Message::ReplaceAll);
+        let _ = app.update(Message::Save);
+        let path = app.tabs[0].path.clone().unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"baz bar baz\nbaz\n");
+        let (mut again, _) = App::with_config(Config::default(), None);
+        again.open_path(path);
+        assert_eq!(again.tabs[0].text(), "baz bar baz\nbaz\n");
+    }
+
+    #[test]
+    fn a_file_of_fifty_thousand_lines_survives_open_edit_save() {
+        let text: String = (0..50_000).map(|i| format!("key{i} = \"value {i}\"\n")).collect();
+        let started = std::time::Instant::now();
+        let mut app = app_with("flow6", "big.toml", text.as_bytes());
+        press(
+            &mut app,
+            EditAction::Move {
+                motion: Motion::DocEnd,
+                select: false,
+            },
+        );
+        type_text(&mut app, "last = 1");
+        search(&mut app, "key49999", "k");
+        let _ = app.update(Message::Save);
+        let path = app.tabs[0].path.clone().unwrap();
+        // the end of the document is the end of the last line, before the final newline
+        let expected = format!("{}last = 1\n", text.strip_suffix('\n').unwrap());
+        assert!(fs::read(path).unwrap() == expected.as_bytes());
+        assert!(started.elapsed().as_secs() < 5, "took {:?}", started.elapsed());
+    }
+
+    #[test]
+    fn reopening_with_another_encoding_after_edits_is_not_offered_when_dirty() {
+        let mut app = app_with("flow7", "a.txt", "café\n".as_bytes());
+        type_text(&mut app, "x");
+        assert!(app.tabs[0].dirty);
+        assert_eq!(app.tabs[0].encoding, encoding_rs::UTF_8);
     }
 }

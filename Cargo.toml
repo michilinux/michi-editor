@@ -9,6 +9,8 @@ chardetng = "1.0.0"
 encoding_rs = "0.8.44"
 iced = { version = "0.14", default-features = false, features = ["tiny-skia", "svg", "wayland", "x11", "thread-pool", "advanced"] }
 rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
+unicode-segmentation = "1.13"
+unicode-width = "0.2"
 
 [profile.release]
 lto = true
