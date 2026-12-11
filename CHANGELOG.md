@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A second launch opens its files as tabs in the running window; `--new-window` opens a separate one.
+
 ## 0.1.0-rc1 - 2026-12-11
 
 - The text area is a new widget that draws only the visible rows: 50,000 lines take 26 MB and 0.1 s to open instead of 757 MB and 2.6 s.
@@ -15,5 +17,4 @@
 - The command palette opens with F1 or Ctrl+Shift+P. Its lists are in alphabetical order, and its shortcuts are dimmer than its entries.
 - In the dark theme, secondary text is dimmer: it is #A8A8AA, not #DFDFE0.
 - Releases come as an RPM, a deb, an AppImage and a tarball for x86_64, with `SHA256SUMS`. `install.sh` installs the tarball without a package manager, after checking it against `SHA256SUMS`.
-- A second launch opens its files as tabs in the running window; `--new-window` opens a separate one.
 - First release: tabs, highlighting for INI/TOML/JSON/YAML/Markdown, find and replace, command palette, Michi Carbonfox themes.
