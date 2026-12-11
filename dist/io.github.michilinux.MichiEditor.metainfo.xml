@@ -16,9 +16,24 @@
     </p>
     <p>
       Tabs, syntax highlighting, find and replace, line wrap, a command palette and encoding detection. It draws on
-      the CPU, so it needs no GPU drivers and stays small.
+      the CPU, so it needs no GPU drivers. It uses about 23 MB of memory with a small file, about 27 MB with a file of
+      50,000 lines, and no CPU while it is idle.
     </p>
   </description>
+  <screenshots>
+    <screenshot type="default">
+      <caption>The dark theme</caption>
+      <image>https://raw.githubusercontent.com/michilinux/michi-editor/main/assets/screenshots/dark.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>The light theme</caption>
+      <image>https://raw.githubusercontent.com/michilinux/michi-editor/main/assets/screenshots/light.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>The command palette</caption>
+      <image>https://raw.githubusercontent.com/michilinux/michi-editor/main/assets/screenshots/palette.png</image>
+    </screenshot>
+  </screenshots>
   <url type="homepage">https://github.com/michilinux/michi-editor</url>
   <url type="bugtracker">https://github.com/michilinux/michi-editor/issues</url>
   <url type="vcs-browser">https://github.com/michilinux/michi-editor</url>
