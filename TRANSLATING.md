@@ -37,7 +37,7 @@ Example: French (`fr`).
 4. `text()` and each function with a `match`: add the French arm. The compiler reports each one missing.
 5. Add a test next to `the_interface_has_both_languages`, with a few French strings and one value function.
 6. Run `cargo test` and `cargo clippy --all-targets -- -D warnings`.
-7. Check it in the app: `LANG=fr_FR.UTF-8 target/release/michi-editor`, then `Ctrl+P`.
+7. Check it in the app: `LANG=fr_FR.UTF-8 target/release/michi-editor`, then `Ctrl+Shift+P`.
 
 Until a language is in the list, a system set to it gets English.
 

@@ -607,7 +607,9 @@ fn shortcut(key: &iced::keyboard::Key, modifiers: iced::keyboard::Modifiers, cap
             Some(Message::Run(Command::ChangeSyntax))
         }
         Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("l") => Some(Message::ToggleGutter),
-        Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("p") => Some(Message::OpenPalette),
+        Key::Character(c) if modifiers.command() && modifiers.shift() && c.eq_ignore_ascii_case("p") => {
+            Some(Message::OpenPalette)
+        }
         Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("z") => Some(if modifiers.shift() {
             Message::Redo
         } else {
@@ -968,6 +970,24 @@ mod tests {
             "a field's own Ctrl+Z is not ours"
         );
         assert!(matches!(shortcut(&z, Modifiers::COMMAND, false), Some(Message::Undo)));
+    }
+
+    #[test]
+    fn ctrl_shift_p_opens_the_palette_and_plain_ctrl_p_does_not() {
+        use iced::keyboard::{Key, Modifiers};
+        let p = |c: &str, m| shortcut(&Key::Character(c.into()), m, false);
+        assert!(matches!(
+            p("p", Modifiers::COMMAND | Modifiers::SHIFT),
+            Some(Message::OpenPalette)
+        ));
+        assert!(matches!(
+            p("P", Modifiers::COMMAND | Modifiers::SHIFT),
+            Some(Message::OpenPalette)
+        ));
+        assert!(
+            p("p", Modifiers::COMMAND).is_none(),
+            "Ctrl+P is the print shortcut in other programs"
+        );
     }
 
     #[test]

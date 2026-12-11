@@ -110,7 +110,7 @@ pub fn text(lang: Lang, key: Key) -> &'static str {
         Find => ("Find", "Buscar"),
         Replace => ("Replace", "Reemplazar"),
         All => ("All", "Todo"),
-        Palette => ("Palette (Ctrl+P)", "Paleta (Ctrl+P)"),
+        Palette => ("Palette (Ctrl+Shift+P)", "Paleta (Ctrl+Shift+P)"),
         ReadOnly => ("read only", "solo lectura"),
         TypeCommand => ("Type a command…", "Escribe una acción…"),
         NoResults => ("No results", "Sin resultados"),
