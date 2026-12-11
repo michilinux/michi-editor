@@ -59,7 +59,9 @@ pub fn style(p: &Palette) -> Style {
     }
 }
 
-pub fn view<'a>(buffer: &'a Buffer, s: Settings, p: &Palette) -> Element<'a, Message> {
+/// `keys` says whether the text has the focus: when a palette or a find bar is open, it does not take
+/// the key presses.
+pub fn view<'a>(buffer: &'a Buffer, s: Settings, p: &Palette, keys: bool) -> Element<'a, Message> {
     let p = *p;
     let code = CodeView::new(
         &buffer.content,
@@ -71,7 +73,8 @@ pub fn view<'a>(buffer: &'a Buffer, s: Settings, p: &Palette) -> Element<'a, Mes
     )
     .syntax(buffer.syntax)
     .wrap(s.wrap)
-    .gutter(s.gutter);
+    .gutter(s.gutter)
+    .accepts_keys(keys);
     iced::widget::container(
         scrollable(code)
             .id(scroll_id())

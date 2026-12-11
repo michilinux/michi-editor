@@ -251,6 +251,7 @@ pub struct CodeView<'a, Message> {
     syntax: Syntax,
     wrap: bool,
     gutter: bool,
+    accepts_keys: bool,
 }
 
 impl<'a, Message> CodeView<'a, Message> {
@@ -272,12 +273,20 @@ impl<'a, Message> CodeView<'a, Message> {
             syntax: Syntax::Plain,
             wrap: false,
             gutter: true,
+            accepts_keys: true,
         }
     }
 
     /// Wraps lines at the width of the view. The scroll area should then scroll only vertically.
     pub fn wrap(mut self, wrap: bool) -> Self {
         self.wrap = wrap;
+        self
+    }
+
+    /// Whether the widget takes the key presses. A widget with the focus elsewhere (a palette, a find bar)
+    /// passes `false`, so the keys reach that one.
+    pub fn accepts_keys(mut self, accepts: bool) -> Self {
+        self.accepts_keys = accepts;
         self
     }
 
@@ -581,7 +590,7 @@ where
             }
             Event::Keyboard(keyboard::Event::KeyPressed {
                 key, modifiers, text, ..
-            }) => {
+            }) if self.accepts_keys => {
                 let page = ((viewport.height / self.line_height) as isize - 1).max(1);
                 let actions = match keys(key, *modifiers, text.as_deref(), page) {
                     Keys::Ignore => return,

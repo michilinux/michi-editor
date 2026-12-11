@@ -128,7 +128,15 @@ impl App {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::Edit(action) => return self.perform(action),
+            Message::Edit(action) => {
+                // a click in the text moves the focus back to it, so whatever was open lets go
+                if matches!(action, EditAction::Click { .. }) {
+                    self.open_palette = None;
+                    self.find = None;
+                    self.about = false;
+                }
+                return self.perform(action);
+            }
             Message::Scrolled { x, y, width, height } => self.viewport = (x, y, width, height),
             Message::Undo | Message::Redo if self.tabs[self.active].read_only => {}
             Message::Undo => return self.perform(EditAction::Undo),
@@ -520,9 +528,15 @@ impl App {
         iced::Subscription::batch([keys, close, resized])
     }
 
+    /// Whether the text area gets the keys: not while the palette, the about page or the find bar is
+    /// open, since those have the focus.
+    fn editor_takes_keys(&self) -> bool {
+        self.open_palette.is_none() && self.find.is_none() && !self.about
+    }
+
     pub fn view(&self) -> Element<'_, Message> {
         let p = self.palette;
-        let editor = editor::view(&self.tabs[self.active], self.settings, &p);
+        let editor = editor::view(&self.tabs[self.active], self.settings, &p, self.editor_takes_keys());
         let mut page = column![
             tabbar::view(&self.tabs, self.active, self.closing, self.maximized, &p),
             editor
@@ -1087,5 +1101,33 @@ mod tests {
         type_text(&mut app, "x");
         assert!(app.tabs[0].dirty);
         assert_eq!(app.tabs[0].encoding, encoding_rs::UTF_8);
+    }
+
+    #[test]
+    fn the_editor_takes_keys_only_when_no_overlay_is_open() {
+        let (mut app, _) = App::with_config(Config::default(), None);
+        assert!(app.editor_takes_keys());
+        let _ = app.update(Message::OpenPalette);
+        assert!(!app.editor_takes_keys(), "the palette has the arrows");
+        let _ = app.update(Message::PaletteClose);
+        assert!(app.editor_takes_keys());
+        let _ = app.update(Message::FindOpen(false));
+        assert!(!app.editor_takes_keys(), "the find bar has the text");
+        let _ = app.update(Message::FindClose);
+        app.about = true;
+        assert!(!app.editor_takes_keys(), "the about page has the keys");
+    }
+
+    #[test]
+    fn a_click_in_the_editor_closes_the_palette_and_the_find_bar() {
+        let (mut app, _) = App::with_config(Config::default(), None);
+        let _ = app.update(Message::OpenPalette);
+        let _ = app.update(Message::Edit(EditAction::Click {
+            at: Position::new(0, 0),
+            extend: false,
+            upstream: false,
+        }));
+        assert!(app.open_palette.is_none());
+        assert!(app.editor_takes_keys());
     }
 }
