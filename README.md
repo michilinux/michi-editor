@@ -19,6 +19,7 @@ drivers.
 
 ## Features
 
+- Interface in English (default) or Spanish: the system's language, or chosen in the palette
 - Tabs, with a prompt before closing unsaved work
 - Syntax highlighting for INI/CONF, TOML, JSON, YAML and Markdown, picked from the file name
 - Find and replace (one match or all), with undo
@@ -69,6 +70,11 @@ Kept in `$XDG_CONFIG_HOME/michi-editor/config.toml` (or `~/.config/michi-editor/
 
     theme = "dark"          # or "light"
     font = "Noto Sans Mono" # any installed monospace family
+    language = "en"         # or "es"; without it, the system's language
+
+## Translating
+
+The interface's text is in `src/i18n.rs`. How to add a language, step by step, is in [TRANSLATING.md](TRANSLATING.md).
 
 ## Behaviour worth knowing
 
