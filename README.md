@@ -6,7 +6,7 @@
 
 A light, fast plain-text editor for configuration files (INI/CONF, TOML, JSON, YAML) and Markdown, made for
 Michi Linux. Flat look, themed with Michi Carbonfox (dark and light). It draws on the CPU, so it needs no GPU
-drivers.
+drivers, and it is light on resources (see below).
 
 <p align="center">
   <img src="assets/screenshots/dark.png" width="48%" alt="michi-editor, dark theme">
@@ -17,10 +17,23 @@ drivers.
   <img src="assets/screenshots/palette.png" width="70%" alt="michi-editor, command palette open">
 </p>
 
+## Light on resources
+
+Measured with the release build on Fedora, with the window open and idle, six seconds after the start:
+
+| File | Memory | CPU while idle |
+|---|---|---|
+| A small file | about 23 MB | none (0 in 5 seconds) |
+| 50,000 lines | about 27 MB | none (0 in 5 seconds) |
+
+The binary is 8.8 MB. The text area draws only the rows you can see, so a large file costs about as much as a small
+one; the section on large files explains how.
+
 ## Features
 
 - Interface in English (default) or Spanish: the system's language, or chosen in the palette
-- Tabs, with a prompt before closing unsaved work
+- Tabs, with a dialog before closing unsaved work
+- Right-click menu over the text: undo, redo, cut, copy, paste, delete and select all
 - Syntax highlighting for INI/CONF, TOML, JSON, YAML and Markdown, picked from the file name
 - Find and replace (one match or all), with undo
 - Line numbers and word wrap, each toggled on its own
@@ -96,6 +109,10 @@ The interface's text is in `src/i18n.rs`. How to add a language, step by step, i
 - Replace all that removes the final newline gets it back on save.
 - One window per user: a launch while the editor runs hands its files to that window as new tabs and exits. `michi-editor --new-window FILE` opens a separate window instead.
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md): how to build and check a change, and where things are.
+
 ## License
 
-MIT
+MIT. The full text is in [LICENSE](LICENSE).
