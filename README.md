@@ -35,7 +35,7 @@ drivers.
 
 | Key | Action |
 |---|---|
-| `Ctrl+Shift+P` | Command palette |
+| `Ctrl+Shift+P`, `F1` | Command palette |
 | `Ctrl+O` / `Ctrl+N` | Open / new tab |
 | `Ctrl+S` / `Ctrl+Shift+S` | Save / save as |
 | `Ctrl+W` | Close tab |

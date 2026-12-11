@@ -627,6 +627,7 @@ fn shortcut(key: &iced::keyboard::Key, modifiers: iced::keyboard::Modifiers, cap
             Message::Save
         }),
         Key::Named(Named::Tab) if modifiers.command() => Some(Message::NextTab),
+        Key::Named(Named::F1) => Some(Message::OpenPalette),
         Key::Named(Named::ArrowUp) => Some(Message::PaletteMove(-1)),
         Key::Named(Named::ArrowDown) => Some(Message::PaletteMove(1)),
         _ => None,
@@ -970,6 +971,15 @@ mod tests {
             "a field's own Ctrl+Z is not ours"
         );
         assert!(matches!(shortcut(&z, Modifiers::COMMAND, false), Some(Message::Undo)));
+    }
+
+    #[test]
+    fn f1_is_a_second_key_for_the_palette() {
+        use iced::keyboard::{Key, Modifiers, key::Named};
+        assert!(matches!(
+            shortcut(&Key::Named(Named::F1), Modifiers::empty(), false),
+            Some(Message::OpenPalette)
+        ));
     }
 
     #[test]
