@@ -106,7 +106,7 @@ pub enum Key {
 pub fn text(lang: Lang, key: Key) -> &'static str {
     use Key::*;
     let (en, es) = match key {
-        Untitled => ("Untitled", "sin título"),
+        Untitled => ("Untitled", "Sin título"),
         BinaryReadOnly => (
             "Binary file: read only, cannot save",
             "Archivo binario en solo lectura: no se puede guardar",
@@ -293,7 +293,7 @@ mod tests {
         assert_eq!(text(Lang::En, Key::TypeCommand), "Type a command…");
         assert_eq!(text(Lang::Es, Key::TypeCommand), "Escribe una acción…");
         assert_eq!(text(Lang::En, Key::Untitled), "Untitled");
-        assert_eq!(text(Lang::Es, Key::Untitled), "sin título");
+        assert_eq!(text(Lang::Es, Key::Untitled), "Sin título");
     }
 
     #[test]

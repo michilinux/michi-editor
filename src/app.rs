@@ -1368,7 +1368,7 @@ mod tests {
             config::parse(&fs::read_to_string(&file).unwrap()).language,
             Some(Lang::Es)
         );
-        assert_eq!(app.tabs[0].title(app.lang), "sin título");
+        assert_eq!(app.tabs[0].title(app.lang), "Sin título");
         let _ = app.update(Message::OpenPalette);
         assert_eq!(app.open_palette.as_ref().unwrap().labels()[0], "Abrir archivo…");
     }
