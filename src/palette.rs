@@ -140,8 +140,12 @@ impl Open {
         }
     }
 
+    /// The entries that match the query, as indices into `labels()`, in alphabetical order of their labels.
     pub fn visible(&self) -> Vec<usize> {
-        filter(&self.query, &self.labels())
+        let labels = self.labels();
+        let mut shown = filter(&self.query, &labels);
+        shown.sort_by_key(|&i| labels[i].to_lowercase());
+        shown
     }
 }
 
@@ -216,6 +220,34 @@ mod tests {
         assert_eq!(Open::new(Step::Commands, Lang::En).labels().len(), Command::ALL.len());
         assert_eq!(Open::new(Step::Syntax, Lang::En).labels().len(), 6);
         assert_eq!(Open::new(Step::SaveEncoding, Lang::En).labels()[0], "UTF-8");
+    }
+
+    #[test]
+    fn every_list_shows_its_entries_in_alphabetical_order() {
+        let steps = [
+            Step::Commands,
+            Step::Theme,
+            Step::Language,
+            Step::Syntax,
+            Step::EncodingChoice,
+            Step::SaveEncoding,
+            Step::ReopenEncoding,
+        ];
+        for lang in [Lang::En, Lang::Es] {
+            for step in steps {
+                let open = Open::new(step, lang);
+                let labels = open.labels();
+                let shown = open.visible();
+                let names: Vec<String> = shown.iter().map(|&i| labels[i].to_lowercase()).collect();
+                let mut sorted = names.clone();
+                sorted.sort();
+                assert_eq!(names, sorted, "{step:?} in {lang:?}");
+                // Each entry once, under its own index, so choosing it still runs the right action.
+                let mut indices = shown.clone();
+                indices.sort();
+                assert_eq!(indices, (0..labels.len()).collect::<Vec<_>>(), "{step:?} in {lang:?}");
+            }
+        }
     }
 
     #[test]
