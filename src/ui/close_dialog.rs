@@ -40,10 +40,15 @@ pub fn view<'a>(index: usize, name: &str, p: &Palette, lang: Lang) -> Element<'a
     stack![opaque(scrim), container(opaque(panel)).center(Length::Fill),].into()
 }
 
+/// Dark text on the orange accent: the accent is the same orange as the text in the dark theme, so
+/// the palette's own text colour would vanish on it.
+const ON_ACCENT: iced::Color = iced::Color::BLACK;
+
 /// A dialog button; the primary one is the accent colour.
 fn choice<'a>(label: &'a str, message: Message, primary: bool, p: &Palette) -> Element<'a, Message> {
     let p = *p;
-    button(text(label).size(14).color(if primary { p.accent_text } else { p.fg }))
+    let text_color = if primary { ON_ACCENT } else { p.fg };
+    button(text(label).size(14).color(text_color))
         .padding([6, 14])
         .on_press(message)
         .style(move |_, status| button::Style {
@@ -57,7 +62,7 @@ fn choice<'a>(label: &'a str, message: Message, primary: bool, p: &Palette) -> E
                 }
                 .into(),
             ),
-            text_color: if primary { p.accent_text } else { p.fg },
+            text_color,
             border: iced::Border {
                 color: p.border,
                 ..border::rounded(0)
