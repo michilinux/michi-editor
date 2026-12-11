@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.0 - 2026-12-11
+
 - Closing a tab with unsaved changes asks in a dialog over the editor: save, discard or cancel.
 - A right press over the text opens a menu with undo, redo, cut, copy, paste, delete and select all. The items that cannot act now are greyed out.
 - A second launch opens its files as tabs in the running window; `--new-window` opens a separate one.
