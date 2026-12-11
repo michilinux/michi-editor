@@ -34,5 +34,7 @@ Description: Plain-text editor for configuration files and Markdown
  Michi Carbonfox. It draws on the CPU and needs no GPU drivers.
 CONTROL
 mkdir -p "$out"
-dpkg-deb --root-owner-group -Zxz --build "$deb" "$out/michi-editor_$ver-1_amd64.deb"
-echo "$out/michi-editor_$ver-1_amd64.deb"
+# GitHub turns a ~ in an asset name into a ., which would break SHA256SUMS, so the file name has a - instead
+file=$out/michi-editor_${ver/\~/-}-1_amd64.deb
+dpkg-deb --root-owner-group -Zxz --build "$deb" "$file"
+echo "$file"

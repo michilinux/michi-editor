@@ -16,5 +16,7 @@ rpmbuild -bb "$root/dist/michi-editor.spec" \
   --define "source_date_epoch_from_changelog 0" \
   --define "stagedir $work/stage" >/dev/null
 mkdir -p "$out"
-cp "$work"/rpm/RPMS/x86_64/michi-editor-"$ver"-1.*.rpm "$out/"
-ls "$out"/michi-editor-"$ver"-1.*.rpm
+# GitHub turns a ~ in an asset name into a ., which would break SHA256SUMS, so the file name has a - instead
+file=$out/michi-editor-${ver/\~/-}-1.x86_64.rpm
+cp "$work"/rpm/RPMS/x86_64/michi-editor-"$ver"-1.*.rpm "$file"
+echo "$file"
