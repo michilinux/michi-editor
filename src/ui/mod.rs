@@ -1,4 +1,5 @@
 pub mod about;
+pub mod close_dialog;
 pub mod code_view;
 pub mod context_menu;
 pub mod editor;

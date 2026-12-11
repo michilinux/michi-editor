@@ -11,6 +11,7 @@ use crate::find;
 use crate::i18n::{self, Key, Lang, text};
 use crate::palette::{self, Command, Step};
 use crate::syntax::Syntax;
+use crate::ui::close_dialog;
 use crate::ui::context_menu::{self, Availability, Item};
 use crate::ui::editor::{self, Settings};
 use crate::ui::findbar;
@@ -208,6 +209,8 @@ impl App {
             Message::PaletteClose => {
                 if self.context.is_some() {
                     self.context = None;
+                } else if self.closing.is_some() {
+                    self.closing = None;
                 } else if self.about {
                     self.about = false;
                 } else if self.open_palette.take().is_none() {
@@ -582,7 +585,11 @@ impl App {
     /// Whether the text area gets the keys: not while the palette, the about page or the find bar is
     /// open, since those have the focus.
     fn editor_takes_keys(&self) -> bool {
-        self.open_palette.is_none() && self.find.is_none() && !self.about && self.context.is_none()
+        self.open_palette.is_none()
+            && self.find.is_none()
+            && !self.about
+            && self.context.is_none()
+            && self.closing.is_none()
     }
 
     /// Runs an item of the context menu on the active buffer. The menu only offers what can act, so
@@ -618,7 +625,7 @@ impl App {
         let p = self.palette;
         let editor = editor::view(&self.tabs[self.active], self.settings, &p, self.editor_takes_keys());
         let mut page = column![
-            tabbar::view(&self.tabs, self.active, self.closing, self.maximized, &p, self.lang),
+            tabbar::view(&self.tabs, self.active, self.maximized, &p, self.lang),
             editor
         ];
         if let Some(find) = &self.find {
@@ -637,6 +644,10 @@ impl App {
         }
         if self.about {
             layers = layers.push(about::view(&p, self.lang));
+        }
+        if let Some(i) = self.closing.filter(|&i| i < self.tabs.len()) {
+            let name = self.tabs[i].title(self.lang);
+            layers = layers.push(close_dialog::view(i, &name, &p, self.lang));
         }
         if let Some(at) = self.context {
             let buffer = &self.tabs[self.active];
@@ -888,6 +899,18 @@ mod tests {
         assert_eq!(app.tabs[0].text(), "");
         let _ = app.update(Message::Redo);
         assert_eq!(app.tabs[0].text(), "abc");
+    }
+
+    #[test]
+    fn esc_cancels_the_close_question_and_keeps_the_unsaved_tab() {
+        let (mut app, _) = App::with_config(english(), None);
+        type_text(&mut app, "a");
+        let _ = app.update(Message::CloseTab(0));
+        assert_eq!(app.closing, Some(0));
+        assert!(!app.editor_takes_keys(), "the dialog has the focus, not the text");
+        let _ = app.update(Message::PaletteClose);
+        assert_eq!((app.closing, app.tabs.len()), (None, 1));
+        assert_eq!(app.tabs[0].text(), "a");
     }
 
     #[test]

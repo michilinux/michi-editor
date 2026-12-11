@@ -4,21 +4,14 @@ use iced::{Alignment, Element, Length, border};
 
 use crate::app::Message;
 use crate::buffer::Buffer;
-use crate::i18n::{self, Key, Lang};
+use crate::i18n::Lang;
 use crate::ui::theme::Palette;
 
 pub const HEIGHT: f32 = 32.0;
 /// The tab strip without the 1px line under it.
 const BODY: f32 = HEIGHT - 1.0;
 
-pub fn view<'a>(
-    tabs: &'a [Buffer],
-    active: usize,
-    closing: Option<usize>,
-    maximized: bool,
-    p: &Palette,
-    lang: Lang,
-) -> Element<'a, Message> {
+pub fn view<'a>(tabs: &'a [Buffer], active: usize, maximized: bool, p: &Palette, lang: Lang) -> Element<'a, Message> {
     let p = *p;
     let mut bar = row![].align_y(Alignment::Center).height(BODY);
     for (i, buffer) in tabs.iter().enumerate() {
@@ -27,23 +20,13 @@ pub fn view<'a>(
         let title = text(buffer.title(lang))
             .size(14)
             .color(if is_active { p.fg } else { p.dim });
-        // A tab being closed with unsaved changes asks right there, without a modal.
-        let label = if closing == Some(i) {
-            row![
-                title,
-                ask(i18n::text(lang, Key::Save), Message::CloseSave(i), &p),
-                ask(i18n::text(lang, Key::Discard), Message::CloseDiscard(i), &p),
-                ask(i18n::text(lang, Key::Cancel), Message::CloseCancel, &p),
-            ]
-        } else {
-            row![
-                title,
-                button(text(marker).size(14).color(p.dim))
-                    .padding([0, 4])
-                    .on_press(Message::CloseTab(i))
-                    .style(move |_, status| flat(&p, status)),
-            ]
-        }
+        let label = row![
+            title,
+            button(text(marker).size(14).color(p.dim))
+                .padding([0, 4])
+                .on_press(Message::CloseTab(i))
+                .style(move |_, status| flat(&p, status)),
+        ]
         .spacing(8)
         .align_y(Alignment::Center);
         let tab = container(label)
@@ -128,15 +111,6 @@ fn hline<'a>(p: &Palette) -> Element<'a, Message> {
             background: Some(c.into()),
             ..container::Style::default()
         })
-        .into()
-}
-
-fn ask<'a>(label: &'a str, message: Message, p: &Palette) -> Element<'a, Message> {
-    let p = *p;
-    button(text(label).size(13).color(p.accent_text))
-        .padding([0, 4])
-        .on_press(message)
-        .style(move |_, status| flat(&p, status))
         .into()
 }
 

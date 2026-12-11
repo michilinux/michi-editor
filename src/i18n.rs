@@ -179,6 +179,14 @@ pub fn cannot_open(lang: Lang, path: &str, cause: impl std::fmt::Display) -> Str
     }
 }
 
+/// The question asked before a tab with unsaved changes is closed.
+pub fn unsaved_changes(lang: Lang, name: &str) -> String {
+    match lang {
+        Lang::En => format!("Save the changes to {name} before closing?"),
+        Lang::Es => format!("¿Guardar los cambios de {name} antes de cerrar?"),
+    }
+}
+
 pub fn cannot_save(lang: Lang, path: &str, cause: impl std::fmt::Display) -> String {
     match lang {
         Lang::En => format!("Could not save {path}: {cause}"),
