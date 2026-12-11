@@ -52,6 +52,7 @@ jobs:
           dist/package/tarball.sh target/release/michi-editor "$out"
           dist/package/deb.sh target/release/michi-editor "$out"
           dist/package/rpm.sh target/release/michi-editor "$out"
+          cp dist/install.sh "$out/"
           curl -fsSL "$APPIMAGETOOL_URL" -o "$RUNNER_TEMP/appimagetool"
           echo "$APPIMAGETOOL_SHA256  $RUNNER_TEMP/appimagetool" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/appimagetool"
