@@ -13,6 +13,10 @@ drivers.
   <img src="assets/screenshots/light.png" width="48%" alt="michi-editor, light theme">
 </p>
 
+<p align="center">
+  <img src="assets/screenshots/palette.png" width="70%" alt="michi-editor, command palette open">
+</p>
+
 ## Features
 
 - Tabs, with a prompt before closing unsaved work
