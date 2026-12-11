@@ -2,6 +2,7 @@ use iced::widget::{Space, button, container, row, text, text_input};
 use iced::{Alignment, Element, Length, border};
 
 use crate::app::Message;
+use crate::i18n::{self, Key, Lang};
 use crate::ui::theme::Palette;
 
 pub struct State {
@@ -15,7 +16,7 @@ pub fn find_id() -> iced::widget::Id {
 }
 
 /// The bar above the status bar: a search field, and a replace field when `replace` is on.
-pub fn view<'a>(state: &'a State, count: usize, p: &Palette) -> Element<'a, Message> {
+pub fn view<'a>(state: &'a State, count: usize, p: &Palette, lang: Lang) -> Element<'a, Message> {
     let p = *p;
     let field = |placeholder: &'static str, value: &'a str, on_input: fn(String) -> Message| {
         text_input(placeholder, value)
@@ -33,7 +34,7 @@ pub fn view<'a>(state: &'a State, count: usize, p: &Palette) -> Element<'a, Mess
             })
     };
     let mut bar = row![
-        field("Buscar", &state.query, Message::FindQuery)
+        field(i18n::text(lang, Key::Find), &state.query, Message::FindQuery)
             .id(find_id())
             .on_submit(Message::FindNext),
         action("‹", Message::FindPrev, &p),
@@ -44,9 +45,11 @@ pub fn view<'a>(state: &'a State, count: usize, p: &Palette) -> Element<'a, Mess
     .align_y(Alignment::Center);
     if state.replace {
         bar = bar
-            .push(field("Reemplazar", &state.with, Message::ReplaceText).on_submit(Message::ReplaceOne))
-            .push(action("Reemplazar", Message::ReplaceOne, &p))
-            .push(action("Todo", Message::ReplaceAll, &p));
+            .push(
+                field(i18n::text(lang, Key::Replace), &state.with, Message::ReplaceText).on_submit(Message::ReplaceOne),
+            )
+            .push(action(i18n::text(lang, Key::Replace), Message::ReplaceOne, &p))
+            .push(action(i18n::text(lang, Key::All), Message::ReplaceAll, &p));
     }
     bar = bar
         .push(Space::new().width(Length::Fill))

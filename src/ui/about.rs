@@ -3,14 +3,15 @@ use iced::widget::{Space, button, column, container, mouse_area, opaque, stack, 
 use iced::{Element, Length};
 
 use crate::app::Message;
+use crate::i18n::{self, Key, Lang};
 use crate::ui::theme::Palette;
 
 const WIDTH: f32 = 380.0;
 
 /// The "About" modal, over the same kind of scrim as the palette.
-pub fn view<'a>(p: &Palette) -> Element<'a, Message> {
+pub fn view<'a>(p: &Palette, lang: Lang) -> Element<'a, Message> {
     let p = *p;
-    let close = button(text("Cerrar").size(12).color(p.fg))
+    let close = button(text(i18n::text(lang, Key::Close)).size(12).color(p.fg))
         .padding([4, 16])
         .on_press(Message::AboutClose)
         .style(move |_, status| button::Style {
@@ -37,18 +38,14 @@ pub fn view<'a>(p: &Palette) -> Element<'a, Message> {
             .width(64)
             .height(64),
             text("michi-editor").size(20).color(p.accent_text),
-            text(concat!("Versión ", env!("CARGO_PKG_VERSION")))
+            text(i18n::version(lang, env!("CARGO_PKG_VERSION")))
                 .size(12)
                 .color(p.dim),
             Space::new().height(8.0),
-            text("Editor de texto plano, ligero y sin ruido, para Michi Linux.")
-                .size(13)
-                .color(p.fg),
-            text("Archivos de configuración (INI/CONF, TOML, JSON, YAML) y Markdown.")
-                .size(12)
-                .color(p.dim),
+            text(i18n::text(lang, Key::Tagline)).size(13).color(p.fg),
+            text(i18n::text(lang, Key::Formats)).size(12).color(p.dim),
             Space::new().height(8.0),
-            text("Licencia MIT").size(12).color(p.dim),
+            text(i18n::text(lang, Key::License)).size(12).color(p.dim),
             text("github.com/michilinux/michi-editor").size(12).color(p.dim),
             Space::new().height(12.0),
             close,

@@ -8,6 +8,7 @@ use crate::buffer::{Buffer, SaveError, close_tab};
 use crate::config::{self, Config};
 use crate::files;
 use crate::find;
+use crate::i18n::{self, Key, Lang, text};
 use crate::palette::{self, Command, Step};
 use crate::syntax::Syntax;
 use crate::ui::editor::{self, Settings};
@@ -18,6 +19,8 @@ use crate::ui::{about, palette as palette_ui, statusbar, tabbar};
 pub struct App {
     tabs: Vec<Buffer>,
     active: usize,
+    /// The language of the interface.
+    lang: Lang,
     palette: Palette,
     variant: Variant,
     open_palette: Option<palette::Open>,
@@ -108,6 +111,7 @@ impl App {
             active: 0,
             palette: Palette::of(config.theme),
             variant: config.theme,
+            lang: config.language.unwrap_or_else(Lang::system),
             open_palette: None,
             about: false,
             maximized: false,
@@ -280,7 +284,7 @@ impl App {
                 }
                 self.notice = None;
             }
-            Err(e) => self.notice = Some(format!("No se pudo abrir {}: {e}", path.display())),
+            Err(e) => self.notice = Some(i18n::cannot_open(self.lang, &path.display().to_string(), e)),
         }
     }
 
@@ -290,12 +294,12 @@ impl App {
         let bytes = match self.tabs[i].to_bytes() {
             Ok(bytes) => bytes,
             Err(SaveError::ReadOnly) => {
-                self.notice = Some("Archivo binario en solo lectura: no se puede guardar".into());
+                self.notice = Some(text(self.lang, Key::BinaryReadOnly).into());
                 return Task::none();
             }
             Err(SaveError::Unmappable(chars)) => {
                 let list: String = chars.iter().take(8).collect();
-                self.notice = Some(format!("{} no admite: {list}", self.tabs[i].encoding.name()));
+                self.notice = Some(i18n::cannot_encode(self.lang, self.tabs[i].encoding.name(), &list));
                 return Task::none();
             }
         };
@@ -310,17 +314,17 @@ impl App {
                     self.remove_tab(i);
                 }
             }
-            Err(e) => self.notice = Some(format!("No se pudo guardar {}: {e}", path.display())),
+            Err(e) => self.notice = Some(i18n::cannot_save(self.lang, &path.display().to_string(), e)),
         }
         Task::none()
     }
 
     fn save_as(&mut self, i: usize) -> Task<Message> {
         if self.tabs[i].read_only {
-            self.notice = Some("Archivo binario en solo lectura: no se puede guardar".into());
+            self.notice = Some(text(self.lang, Key::BinaryReadOnly).into());
             return Task::none();
         }
-        Task::perform(files::pick_save(self.tabs[i].title()), move |path| {
+        Task::perform(files::pick_save(self.tabs[i].title(self.lang)), move |path| {
             Message::PickedSave(i, path)
         })
     }
@@ -410,11 +414,11 @@ impl App {
             });
             buffer.dirty = true;
         }
-        self.notice = Some(format!("{count} reemplazos"));
+        self.notice = Some(i18n::replaced(self.lang, count));
     }
 
     fn show_palette(&mut self, step: Step) -> Task<Message> {
-        self.open_palette = Some(palette::Open::new(step));
+        self.open_palette = Some(palette::Open::new(step, self.lang));
         iced::widget::operation::focus(palette_ui::input_id())
     }
 
@@ -430,6 +434,7 @@ impl App {
             Command::ChangeTheme => return self.show_palette(Step::Theme),
             Command::ChangeSyntax => return self.show_palette(Step::Syntax),
             Command::SaveWithEncoding => return self.show_palette(Step::SaveEncoding),
+            Command::ChangeLanguage => return self.show_palette(Step::Language),
             Command::About => self.about = true,
         }
         Task::none()
@@ -450,7 +455,16 @@ impl App {
                 if let Some(path) = &self.config_path
                     && let Err(e) = config::save(path, &self.config)
                 {
-                    self.notice = Some(format!("No se pudo guardar la configuración: {e}"));
+                    self.notice = Some(i18n::settings_not_saved(self.lang, e));
+                }
+            }
+            Step::Language => {
+                self.lang = if i == 0 { Lang::En } else { Lang::Es };
+                self.config.language = Some(self.lang);
+                if let Some(path) = &self.config_path
+                    && let Err(e) = config::save(path, &self.config)
+                {
+                    self.notice = Some(i18n::settings_not_saved(self.lang, e));
                 }
             }
             Step::Syntax => buffer.syntax = Syntax::ALL[i],
@@ -462,8 +476,8 @@ impl App {
                     .map(|p| (std::fs::read(&p), p));
                 match reread {
                     Some((Ok(bytes), path)) => *buffer = Buffer::from_bytes_as(path, &bytes, palette::ENCODINGS[i]),
-                    Some((Err(e), _)) => self.notice = Some(format!("No se pudo reabrir: {e}")),
-                    None => self.notice = Some("Guarda o descarta los cambios antes de reabrir".into()),
+                    Some((Err(e), _)) => self.notice = Some(i18n::cannot_reopen(self.lang, e)),
+                    None => self.notice = Some(text(self.lang, Key::SaveBeforeReopen).into()),
                 }
             }
             Step::EncodingChoice => {
@@ -538,20 +552,25 @@ impl App {
         let p = self.palette;
         let editor = editor::view(&self.tabs[self.active], self.settings, &p, self.editor_takes_keys());
         let mut page = column![
-            tabbar::view(&self.tabs, self.active, self.closing, self.maximized, &p),
+            tabbar::view(&self.tabs, self.active, self.closing, self.maximized, &p, self.lang),
             editor
         ];
         if let Some(find) = &self.find {
             let count = find::matches(&self.tabs[self.active].text(), &find.query).len();
-            page = page.push(findbar::view(find, count, &p));
+            page = page.push(findbar::view(find, count, &p, self.lang));
         }
-        let page = page.push(statusbar::view(&self.tabs[self.active], self.notice.as_deref(), &p));
+        let page = page.push(statusbar::view(
+            &self.tabs[self.active],
+            self.notice.as_deref(),
+            &p,
+            self.lang,
+        ));
         let mut layers = stack![page, resize_handles()];
         if let Some(open) = &self.open_palette {
             layers = layers.push(palette_ui::view(open, &p));
         }
         if self.about {
-            layers = layers.push(about::view(&p));
+            layers = layers.push(about::view(&p, self.lang));
         }
         layers.into()
     }
@@ -633,6 +652,14 @@ mod tests {
     use super::*;
     use std::fs;
 
+    /// The language is set, so the tests do not depend on the locale of the machine running them.
+    fn english() -> Config {
+        Config {
+            language: Some(Lang::En),
+            ..Config::default()
+        }
+    }
+
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("michi-editor-app-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -644,10 +671,10 @@ mod tests {
     fn opening_a_file_reuses_the_untouched_start_tab() {
         let dir = scratch("open");
         fs::write(dir.join("a.toml"), "x = 1\n").unwrap();
-        let (mut app, _) = App::with_config(Config::default(), None);
+        let (mut app, _) = App::with_config(english(), None);
         app.open_path(dir.join("a.toml"));
         assert_eq!(app.tabs.len(), 1);
-        assert_eq!(app.tabs[0].title(), "a.toml");
+        assert_eq!(app.tabs[0].title(Lang::En), "a.toml");
         app.open_path(dir.join("a.toml"));
         assert_eq!(app.tabs.len(), 2);
     }
@@ -656,7 +683,7 @@ mod tests {
     fn a_save_the_encoding_cannot_hold_writes_nothing_and_stays_dirty() {
         let dir = scratch("unmappable");
         fs::write(dir.join("a.txt"), "a€\n").unwrap();
-        let (mut app, _) = App::with_config(Config::default(), None);
+        let (mut app, _) = App::with_config(english(), None);
         app.open_path(dir.join("a.txt"));
         app.tabs[0].encoding = encoding_rs::ISO_8859_2;
         app.tabs[0].dirty = true;
@@ -668,29 +695,29 @@ mod tests {
 
     #[test]
     fn a_failed_write_keeps_the_buffer_dirty_and_says_why() {
-        let (mut app, _) = App::with_config(Config::default(), None);
+        let (mut app, _) = App::with_config(english(), None);
         app.tabs[0].path = Some(scratch("gone").join("missing").join("a.txt"));
         app.tabs[0].dirty = true;
         let _ = app.save(0);
         assert!(app.tabs[0].dirty);
-        assert!(app.notice.as_deref().unwrap().starts_with("No se pudo guardar"));
+        assert!(app.notice.as_deref().unwrap().starts_with("Could not save"));
     }
 
     #[test]
     fn a_binary_file_cannot_be_saved() {
         let dir = scratch("binary");
         fs::write(dir.join("b.bin"), b"ab\0cd").unwrap();
-        let (mut app, _) = App::with_config(Config::default(), None);
+        let (mut app, _) = App::with_config(english(), None);
         app.open_path(dir.join("b.bin"));
         let _ = app.save(0);
         let _ = app.save_as(0);
         assert_eq!(fs::read(dir.join("b.bin")).unwrap(), b"ab\0cd");
-        assert!(app.notice.as_deref().unwrap().contains("solo lectura"));
+        assert!(app.notice.as_deref().unwrap().contains("read only"));
     }
 
     #[test]
     fn closing_a_dirty_tab_asks_and_discarding_leaves_one_empty_tab() {
-        let (mut app, _) = App::with_config(Config::default(), None);
+        let (mut app, _) = App::with_config(english(), None);
         app.tabs[0].dirty = true;
         let _ = app.update(Message::CloseTab(0));
         assert_eq!(app.closing, Some(0));
@@ -704,7 +731,7 @@ mod tests {
     fn saving_a_tab_that_was_being_closed_closes_it() {
         let dir = scratch("closing");
         fs::write(dir.join("a.txt"), "x\n").unwrap();
-        let (mut app, _) = App::with_config(Config::default(), None);
+        let (mut app, _) = App::with_config(english(), None);
         app.open_path(dir.join("a.txt"));
         app.open_path(dir.join("a.txt"));
         app.tabs[1].dirty = true;
@@ -716,7 +743,7 @@ mod tests {
     fn app_with(dir: &str, name: &str, content: &[u8]) -> App {
         let dir = scratch(dir);
         fs::write(dir.join(name), content).unwrap();
-        let (mut app, _) = App::with_config(Config::default(), None);
+        let (mut app, _) = App::with_config(english(), None);
         app.open_path(dir.join(name));
         app
     }
@@ -734,7 +761,7 @@ mod tests {
         let _ = app.update(Message::ReplaceAll);
         assert_eq!(app.tabs[0].text(), "bar bar\n");
         assert!(app.tabs[0].dirty);
-        assert_eq!(app.notice.as_deref(), Some("2 reemplazos"));
+        assert_eq!(app.notice.as_deref(), Some("2 replacements"));
     }
 
     #[test]
@@ -781,7 +808,7 @@ mod tests {
 
     #[test]
     fn typing_a_run_is_one_undo_step_and_redo_brings_it_back() {
-        let (mut app, _) = App::with_config(Config::default(), None);
+        let (mut app, _) = App::with_config(english(), None);
         type_text(&mut app, "abc");
         let _ = app.update(Message::Undo);
         assert_eq!(app.tabs[0].text(), "");
@@ -791,7 +818,7 @@ mod tests {
 
     #[test]
     fn moving_the_cursor_splits_typing_into_two_undo_steps() {
-        let (mut app, _) = App::with_config(Config::default(), None);
+        let (mut app, _) = App::with_config(english(), None);
         type_text(&mut app, "a");
         let _ = app.update(Message::Edit(EditAction::Move {
             motion: Motion::LineStart,
@@ -825,8 +852,8 @@ mod tests {
     #[test]
     fn choosing_a_theme_applies_it_and_saves_it() {
         let file = scratch("theme").join("cfg").join("config.toml");
-        let (mut app, _) = App::with_config(Config::default(), Some(file.clone()));
-        app.open_palette = Some(palette::Open::new(Step::Theme));
+        let (mut app, _) = App::with_config(english(), Some(file.clone()));
+        app.open_palette = Some(palette::Open::new(Step::Theme, Lang::En));
         let _ = app.run_palette(1);
         assert_eq!(app.variant, Variant::Light);
         assert_eq!(config::parse(&fs::read_to_string(&file).unwrap()).theme, Variant::Light);
@@ -834,15 +861,15 @@ mod tests {
 
     #[test]
     fn a_config_that_cannot_be_written_is_reported_not_fatal() {
-        let (mut app, _) = App::with_config(Config::default(), Some(PathBuf::from("/proc/michi/config.toml")));
-        app.open_palette = Some(palette::Open::new(Step::Theme));
+        let (mut app, _) = App::with_config(english(), Some(PathBuf::from("/proc/michi/config.toml")));
+        app.open_palette = Some(palette::Open::new(Step::Theme, Lang::En));
         let _ = app.run_palette(1);
         assert_eq!(app.variant, Variant::Light);
         assert!(
             app.notice
                 .as_deref()
                 .unwrap()
-                .starts_with("No se pudo guardar la configuración")
+                .starts_with("Could not save the settings")
         );
     }
 
@@ -851,7 +878,7 @@ mod tests {
         let dir = scratch("cli");
         fs::write(dir.join("a.txt"), "a").unwrap();
         fs::write(dir.join("b.txt"), "b").unwrap();
-        let (mut app, _) = App::with_config(Config::default(), None);
+        let (mut app, _) = App::with_config(english(), None);
         app.open_all(vec![dir.join("a.txt"), dir.join("missing.txt"), dir.join("b.txt")]);
         assert_eq!(app.tabs.len(), 2);
         assert_eq!(app.active, 1);
@@ -877,7 +904,7 @@ mod tests {
 
     #[test]
     fn the_close_prompt_stays_with_its_tab_when_another_tab_closes() {
-        let (mut app, _) = App::with_config(Config::default(), None);
+        let (mut app, _) = App::with_config(english(), None);
         dirty_tab(&mut app, "b");
         dirty_tab(&mut app, "precious");
         let _ = app.update(Message::CloseTab(1));
@@ -888,7 +915,7 @@ mod tests {
 
     #[test]
     fn closing_the_window_with_unsaved_work_asks_about_that_tab() {
-        let (mut app, _) = App::with_config(Config::default(), None);
+        let (mut app, _) = App::with_config(english(), None);
         dirty_tab(&mut app, "unsaved");
         let _ = app.update(Message::WindowClose);
         assert_eq!((app.closing, app.active), (Some(1), 1));
@@ -896,7 +923,7 @@ mod tests {
 
     #[test]
     fn the_encoding_label_offers_both_reopening_and_saving() {
-        let (mut app, _) = App::with_config(Config::default(), None);
+        let (mut app, _) = App::with_config(english(), None);
         let _ = app.update(Message::PickEncoding);
         assert_eq!(app.open_palette.as_ref().unwrap().step, Step::EncodingChoice);
         let _ = app.update(Message::PaletteRun(0));
@@ -905,7 +932,7 @@ mod tests {
 
     #[test]
     fn saving_a_read_only_view_with_another_encoding_changes_nothing() {
-        let (mut app, _) = App::with_config(Config::default(), None);
+        let (mut app, _) = App::with_config(english(), None);
         app.tabs[0].read_only = true;
         let _ = app.show_palette(Step::SaveEncoding);
         let _ = app.run_palette(1);
@@ -954,14 +981,14 @@ mod tests {
 
     #[test]
     fn the_wrap_shortcut_toggles_word_wrap() {
-        let (mut app, _) = App::with_config(Config::default(), None);
+        let (mut app, _) = App::with_config(english(), None);
         let _ = app.update(Message::Run(Command::ToggleWrap));
         assert!(app.settings.wrap);
     }
 
     #[test]
     fn about_opens_from_its_command_and_escape_closes_it() {
-        let (mut app, _) = App::with_config(Config::default(), None);
+        let (mut app, _) = App::with_config(english(), None);
         let _ = app.update(Message::Run(Command::About));
         assert!(app.about);
         let _ = app.update(Message::PaletteClose);
@@ -1022,7 +1049,7 @@ mod tests {
         let dir = scratch("flow3");
         fs::write(dir.join("a.txt"), "uno\ndos\n").unwrap();
         fs::write(dir.join("b.txt"), "tres\n").unwrap();
-        let (mut app, _) = App::with_config(Config::default(), None);
+        let (mut app, _) = App::with_config(english(), None);
         app.open_all(vec![dir.join("a.txt"), dir.join("b.txt")]);
         let _ = app.update(Message::SelectTab(0));
         press(
@@ -1068,7 +1095,7 @@ mod tests {
         let _ = app.update(Message::Save);
         let path = app.tabs[0].path.clone().unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"baz bar baz\nbaz\n");
-        let (mut again, _) = App::with_config(Config::default(), None);
+        let (mut again, _) = App::with_config(english(), None);
         again.open_path(path);
         assert_eq!(again.tabs[0].text(), "baz bar baz\nbaz\n");
     }
@@ -1105,7 +1132,7 @@ mod tests {
 
     #[test]
     fn the_editor_takes_keys_only_when_no_overlay_is_open() {
-        let (mut app, _) = App::with_config(Config::default(), None);
+        let (mut app, _) = App::with_config(english(), None);
         assert!(app.editor_takes_keys());
         let _ = app.update(Message::OpenPalette);
         assert!(!app.editor_takes_keys(), "the palette has the arrows");
@@ -1120,7 +1147,7 @@ mod tests {
 
     #[test]
     fn a_click_in_the_editor_closes_the_palette_and_the_find_bar() {
-        let (mut app, _) = App::with_config(Config::default(), None);
+        let (mut app, _) = App::with_config(english(), None);
         let _ = app.update(Message::OpenPalette);
         let _ = app.update(Message::Edit(EditAction::Click {
             at: Position::new(0, 0),
@@ -1129,5 +1156,42 @@ mod tests {
         }));
         assert!(app.open_palette.is_none());
         assert!(app.editor_takes_keys());
+    }
+
+    #[test]
+    fn a_spanish_config_gives_the_notices_in_spanish() {
+        let dir = scratch("es-notice");
+        let (mut app, _) = App::with_config(
+            Config {
+                language: Some(Lang::Es),
+                ..Config::default()
+            },
+            None,
+        );
+        app.open_path(dir.join("missing.txt"));
+        assert!(app.notice.as_deref().unwrap().starts_with("No se pudo abrir"));
+    }
+
+    #[test]
+    fn the_language_follows_the_system_when_the_config_has_none() {
+        let (app, _) = App::with_config(Config::default(), None);
+        assert_eq!(app.lang, Lang::system());
+    }
+
+    #[test]
+    fn the_language_is_chosen_in_the_palette_and_kept_in_the_config() {
+        let file = scratch("lang").join("cfg").join("config.toml");
+        let (mut app, _) = App::with_config(english(), Some(file.clone()));
+        let _ = app.update(Message::Run(Command::ChangeLanguage));
+        assert_eq!(app.open_palette.as_ref().map(|o| o.step), Some(Step::Language));
+        let _ = app.run_palette(1);
+        assert_eq!(app.lang, Lang::Es);
+        assert_eq!(
+            config::parse(&fs::read_to_string(&file).unwrap()).language,
+            Some(Lang::Es)
+        );
+        assert_eq!(app.tabs[0].title(app.lang), "sin título");
+        let _ = app.update(Message::OpenPalette);
+        assert_eq!(app.open_palette.as_ref().unwrap().labels()[0], "Abrir archivo…");
     }
 }

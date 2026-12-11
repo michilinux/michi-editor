@@ -2,6 +2,7 @@ use iced::widget::{Space, button, column, container, mouse_area, opaque, row, st
 use iced::{Element, Length, border};
 
 use crate::app::Message;
+use crate::i18n::{self, Key};
 use crate::palette::{Open, Step};
 use crate::ui::theme::Palette;
 
@@ -52,10 +53,10 @@ pub fn view<'a>(open: &'a Open, p: &Palette) -> Element<'a, Message> {
         );
     }
     if visible.is_empty() {
-        list = list.push(container(text("Sin resultados").size(13).color(p.dim)).padding([5, 12]));
+        list = list.push(container(text(i18n::text(open.lang, Key::NoResults)).size(13).color(p.dim)).padding([5, 12]));
     }
 
-    let field = text_input("Escribe una acción…", &open.query)
+    let field = text_input(i18n::text(open.lang, Key::TypeCommand), &open.query)
         .id(input_id())
         .on_input(Message::PaletteQuery)
         .on_submit(Message::PaletteSubmit)

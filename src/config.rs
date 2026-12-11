@@ -1,6 +1,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::i18n::Lang;
 use crate::ui::theme::Variant;
 
 /// The few settings kept between runs, in `~/.config/michi-editor/config.toml` as plain
@@ -10,6 +11,8 @@ pub struct Config {
     pub theme: Variant,
     /// A font family name; `None` is the system's monospace font.
     pub font: Option<String>,
+    /// The interface's language; `None` follows the system's.
+    pub language: Option<Lang>,
 }
 
 impl Default for Config {
@@ -17,6 +20,7 @@ impl Default for Config {
         Config {
             theme: Variant::Dark,
             font: None,
+            language: None,
         }
     }
 }
@@ -41,6 +45,7 @@ pub fn parse(text: &str) -> Config {
             "theme" if value == "light" => config.theme = Variant::Light,
             "theme" if value == "dark" => config.theme = Variant::Dark,
             "font" => config.font = Some(value.to_string()).filter(|f| !f.is_empty()),
+            "language" => config.language = Lang::from_code(value),
             _ => {}
         }
     }
@@ -56,6 +61,9 @@ pub fn render(config: &Config) -> String {
     let mut text = format!("theme = \"{theme}\"\n");
     if let Some(font) = &config.font {
         text.push_str(&format!("font = \"{font}\"\n"));
+    }
+    if let Some(lang) = config.language {
+        text.push_str(&format!("language = \"{}\"\n", lang.code()));
     }
     text
 }
@@ -78,6 +86,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_language_is_kept_when_it_is_set() {
+        let config = parse("language = \"es\"\n");
+        assert_eq!(config.language, Some(Lang::Es));
+        assert!(render(&config).contains("language = \"es\""));
+    }
+
+    #[test]
+    fn without_a_language_the_system_decides() {
+        assert_eq!(parse("theme = \"light\"\n").language, None);
+        assert!(!render(&Config::default()).contains("language"));
+    }
+
+    #[test]
+    fn an_unknown_language_is_ignored() {
+        assert_eq!(parse("language = \"fr\"\n").language, None);
+    }
+
+    #[test]
     fn garbage_gives_defaults() {
         assert_eq!(parse("\u{0}\u{1}not a config\n= = =\ntheme\n[x]"), Config::default());
     }
@@ -90,6 +116,7 @@ mod tests {
     #[test]
     fn roundtrip_theme_and_font() {
         let config = Config {
+            language: None,
             theme: Variant::Light,
             font: Some("JetBrains Mono".into()),
         };
@@ -102,6 +129,7 @@ mod tests {
         assert_eq!(
             parse(text),
             Config {
+                language: None,
                 theme: Variant::Dark,
                 font: Some("Fira Code".into())
             }
@@ -122,6 +150,7 @@ mod tests {
         let config = Config {
             theme: Variant::Light,
             font: None,
+            language: None,
         };
         save(&file, &config).unwrap();
         assert_eq!(parse(&std::fs::read_to_string(&file).unwrap()), config);

@@ -4,6 +4,7 @@ use iced::{Alignment, Element, Length, border};
 
 use crate::app::Message;
 use crate::buffer::Buffer;
+use crate::i18n::{self, Key, Lang};
 use crate::ui::theme::Palette;
 
 pub const HEIGHT: f32 = 32.0;
@@ -16,22 +17,23 @@ pub fn view<'a>(
     closing: Option<usize>,
     maximized: bool,
     p: &Palette,
+    lang: Lang,
 ) -> Element<'a, Message> {
     let p = *p;
     let mut bar = row![].align_y(Alignment::Center).height(BODY);
     for (i, buffer) in tabs.iter().enumerate() {
         let is_active = i == active;
         let marker = if buffer.dirty { "•" } else { "×" };
-        let title = text(buffer.title())
+        let title = text(buffer.title(lang))
             .size(13)
             .color(if is_active { p.fg } else { p.dim });
         // A tab being closed with unsaved changes asks right there, without a modal.
         let label = if closing == Some(i) {
             row![
                 title,
-                ask("Guardar", Message::CloseSave(i), &p),
-                ask("Descartar", Message::CloseDiscard(i), &p),
-                ask("Cancelar", Message::CloseCancel, &p),
+                ask(i18n::text(lang, Key::Save), Message::CloseSave(i), &p),
+                ask(i18n::text(lang, Key::Discard), Message::CloseDiscard(i), &p),
+                ask(i18n::text(lang, Key::Cancel), Message::CloseCancel, &p),
             ]
         } else {
             row![

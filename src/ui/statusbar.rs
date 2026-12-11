@@ -3,14 +3,21 @@ use iced::{Alignment, Element, Length, border};
 
 use crate::app::Message;
 use crate::buffer::Buffer;
+use crate::i18n::{self, Key, Lang};
 use crate::ui::theme::Palette;
 
 pub const HEIGHT: f32 = 24.0;
 
-pub fn view<'a>(buffer: &'a Buffer, notice: Option<&'a str>, p: &Palette) -> Element<'a, Message> {
+pub fn view<'a>(buffer: &'a Buffer, notice: Option<&'a str>, p: &Palette, lang: Lang) -> Element<'a, Message> {
     let p = *p;
     let (line, column) = position(buffer);
-    let mut bar = row![link("Paleta (Ctrl+P)", Message::OpenPalette, &p, p.accent_text)].align_y(Alignment::Center);
+    let mut bar = row![link(
+        i18n::text(lang, Key::Palette),
+        Message::OpenPalette,
+        &p,
+        p.accent_text
+    )]
+    .align_y(Alignment::Center);
     if let Some(notice) = notice {
         bar = bar.push(
             text(notice)
@@ -20,7 +27,7 @@ pub fn view<'a>(buffer: &'a Buffer, notice: Option<&'a str>, p: &Palette) -> Ele
     }
     bar = bar.push(sep(&p)).push(Space::new().width(Length::Fill));
     if buffer.read_only {
-        bar = bar.push(text("solo lectura").size(12).color(p.accent_text));
+        bar = bar.push(text(i18n::text(lang, Key::ReadOnly)).size(12).color(p.accent_text));
     }
     bar = bar
         .push(sep(&p))

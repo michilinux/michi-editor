@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use encoding_rs::{Encoding, UTF_8};
 
 use crate::encoding::{self, Eol};
+use crate::i18n::{self, Key, Lang};
 use crate::syntax::Syntax;
 use crate::ui::code_view::{Document, Editor};
 
@@ -67,11 +68,11 @@ impl Buffer {
     }
 
     /// The name a tab shows.
-    pub fn title(&self) -> String {
-        self.path
-            .as_ref()
-            .and_then(|p| p.file_name())
-            .map_or_else(|| "sin título".to_string(), |n| n.to_string_lossy().into_owned())
+    pub fn title(&self, lang: Lang) -> String {
+        self.path.as_ref().and_then(|p| p.file_name()).map_or_else(
+            || i18n::text(lang, Key::Untitled).to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        )
     }
 
     pub fn to_bytes(&self) -> Result<Vec<u8>, SaveError> {
