@@ -4,6 +4,7 @@ mod config;
 mod encoding;
 mod files;
 mod find;
+mod i18n;
 mod palette;
 mod syntax;
 mod ui;
