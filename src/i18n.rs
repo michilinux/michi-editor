@@ -8,6 +8,17 @@ pub enum Lang {
 }
 
 impl Lang {
+    /// Every language the editor has, in the order the palette lists them.
+    pub const ALL: [Lang; 2] = [Lang::En, Lang::Es];
+
+    /// The language's own name for itself, so it can be found whatever language is current.
+    pub fn name(self) -> &'static str {
+        match self {
+            Lang::En => "English",
+            Lang::Es => "Español",
+        }
+    }
+
     /// The language a locale name such as `es_ES.UTF-8` or `en_US` is in, if the editor has one.
     pub fn from_locale(locale: &str) -> Option<Lang> {
         let language = locale.split(['_', '.', '@']).next().unwrap_or("");
@@ -67,8 +78,6 @@ pub enum Key {
     NoResults,
     Dark,
     Light,
-    English,
-    Spanish,
     OpenFile,
     SaveAsCommand,
     FindCommand,
@@ -107,8 +116,6 @@ pub fn text(lang: Lang, key: Key) -> &'static str {
         NoResults => ("No results", "Sin resultados"),
         Dark => ("Dark", "Oscuro"),
         Light => ("Light", "Claro"),
-        English => ("English", "English"),
-        Spanish => ("Español", "Español"),
         OpenFile => ("Open file…", "Abrir archivo…"),
         SaveAsCommand => ("Save as…", "Guardar como…"),
         FindCommand => ("Find…", "Buscar…"),
@@ -312,5 +319,12 @@ mod tests {
     fn the_version_line_keeps_the_number() {
         assert_eq!(version(Lang::En, "0.1.0"), "Version 0.1.0");
         assert_eq!(version(Lang::Es, "0.1.0"), "Versión 0.1.0");
+    }
+
+    #[test]
+    fn every_language_is_named_in_its_own_words_and_listed_once() {
+        assert_eq!(Lang::En.name(), "English");
+        assert_eq!(Lang::Es.name(), "Español");
+        assert_eq!(Lang::ALL, [Lang::En, Lang::Es]);
     }
 }

@@ -459,7 +459,7 @@ impl App {
                 }
             }
             Step::Language => {
-                self.lang = if i == 0 { Lang::En } else { Lang::Es };
+                self.lang = Lang::ALL[i];
                 self.config.language = Some(self.lang);
                 if let Some(path) = &self.config_path
                     && let Err(e) = config::save(path, &self.config)

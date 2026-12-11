@@ -127,11 +127,7 @@ impl Open {
                 text(self.lang, Key::Dark).to_string(),
                 text(self.lang, Key::Light).to_string(),
             ],
-            // each language is named in its own, so it can be found whatever the current one is
-            Step::Language => vec![
-                text(self.lang, Key::English).to_string(),
-                text(self.lang, Key::Spanish).to_string(),
-            ],
+            Step::Language => Lang::ALL.iter().map(|l| l.name().to_string()).collect(),
             Step::Syntax => crate::syntax::Syntax::ALL
                 .iter()
                 .map(|s| s.name().to_string())
