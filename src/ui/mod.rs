@@ -1,5 +1,6 @@
 pub mod about;
 pub mod code_view;
+pub mod context_menu;
 pub mod editor;
 pub mod findbar;
 pub mod palette;

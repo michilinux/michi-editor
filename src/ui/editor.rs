@@ -74,7 +74,8 @@ pub fn view<'a>(buffer: &'a Buffer, s: Settings, p: &Palette, keys: bool) -> Ele
     .syntax(buffer.syntax)
     .wrap(s.wrap)
     .gutter(s.gutter)
-    .accepts_keys(keys);
+    .accepts_keys(keys)
+    .on_context_menu(Message::ContextOpen);
     iced::widget::container(
         scrollable(code)
             .id(scroll_id())

@@ -11,6 +11,7 @@ use crate::find;
 use crate::i18n::{self, Key, Lang, text};
 use crate::palette::{self, Command, Step};
 use crate::syntax::Syntax;
+use crate::ui::context_menu::{self, Availability, Item};
 use crate::ui::editor::{self, Settings};
 use crate::ui::findbar;
 use crate::ui::theme::{Palette, Variant};
@@ -34,6 +35,8 @@ pub struct App {
     variant: Variant,
     open_palette: Option<palette::Open>,
     about: bool,
+    /// The window position of the context menu, open after a right press over the text.
+    context: Option<iced::Point>,
     maximized: bool,
     /// The tab whose unsaved changes are being asked about.
     closing: Option<usize>,
@@ -71,6 +74,12 @@ pub enum Message {
     PaletteRun(usize),
     PaletteClose,
     AboutClose,
+    /// A right press over the text opened the context menu at this window position.
+    ContextOpen(iced::Point),
+    ContextClose,
+    ContextItem(Item),
+    /// The clipboard text for a paste from the context menu, if there was any.
+    Pasted(Option<String>),
     /// The window changed size: ask whether it is maximized now.
     Resized,
     Maximized(bool),
@@ -125,6 +134,7 @@ impl App {
             lang: config.language.unwrap_or_else(Lang::system),
             open_palette: None,
             about: false,
+            context: None,
             maximized: false,
             closing: None,
             find: None,
@@ -185,10 +195,20 @@ impl App {
             Message::PaletteRun(i) => return self.run_palette(i),
             // Esc closes the palette if it is open, and otherwise the find bar.
             Message::AboutClose => self.about = false,
+            Message::ContextOpen(at) => self.context = Some(at),
+            Message::ContextClose => self.context = None,
+            Message::ContextItem(item) => {
+                self.context = None;
+                return self.context_item(item);
+            }
+            Message::Pasted(Some(text)) => return self.perform(EditAction::Paste(text)),
+            Message::Pasted(None) => {}
             Message::Resized => return window::oldest().and_then(window::is_maximized).map(Message::Maximized),
             Message::Maximized(m) => self.maximized = m,
             Message::PaletteClose => {
-                if self.about {
+                if self.context.is_some() {
+                    self.context = None;
+                } else if self.about {
                     self.about = false;
                 } else if self.open_palette.take().is_none() {
                     self.find = None;
@@ -562,7 +582,36 @@ impl App {
     /// Whether the text area gets the keys: not while the palette, the about page or the find bar is
     /// open, since those have the focus.
     fn editor_takes_keys(&self) -> bool {
-        self.open_palette.is_none() && self.find.is_none() && !self.about
+        self.open_palette.is_none() && self.find.is_none() && !self.about && self.context.is_none()
+    }
+
+    /// Runs an item of the context menu on the active buffer. The menu only offers what can act, so
+    /// an item that cannot act now does nothing here either.
+    fn context_item(&mut self, item: Item) -> Task<Message> {
+        let buffer = &self.tabs[self.active];
+        if !Availability::of(&buffer.content, buffer.read_only).allows(item) {
+            return Task::none();
+        }
+        match item {
+            Item::Undo => self.update(Message::Undo),
+            Item::Redo => self.update(Message::Redo),
+            Item::SelectAll => self.perform(EditAction::SelectAll),
+            Item::Delete => self.perform(EditAction::Delete),
+            Item::Copy => self.copy_selection(),
+            Item::Cut => {
+                let copied = self.copy_selection();
+                Task::batch([copied, self.perform(EditAction::Backspace)])
+            }
+            Item::Paste => iced::clipboard::read().map(Message::Pasted),
+        }
+    }
+
+    /// Puts the selected text on the clipboard; nothing is selected, nothing is copied.
+    fn copy_selection(&self) -> Task<Message> {
+        match self.tabs[self.active].content.selected_text() {
+            Some(text) => iced::clipboard::write(text),
+            None => Task::none(),
+        }
     }
 
     pub fn view(&self) -> Element<'_, Message> {
@@ -588,6 +637,11 @@ impl App {
         }
         if self.about {
             layers = layers.push(about::view(&p, self.lang));
+        }
+        if let Some(at) = self.context {
+            let buffer = &self.tabs[self.active];
+            let avail = Availability::of(&buffer.content, buffer.read_only);
+            layers = layers.push(context_menu::view(at, avail, &p, self.lang));
         }
         layers.into()
     }
@@ -834,6 +888,60 @@ mod tests {
         assert_eq!(app.tabs[0].text(), "");
         let _ = app.update(Message::Redo);
         assert_eq!(app.tabs[0].text(), "abc");
+    }
+
+    #[test]
+    fn the_context_menu_opens_at_the_pointer_and_esc_closes_it() {
+        let (mut app, _) = App::with_config(english(), None);
+        let _ = app.update(Message::ContextOpen(iced::Point::new(30.0, 40.0)));
+        assert_eq!(app.context, Some(iced::Point::new(30.0, 40.0)));
+        assert!(!app.editor_takes_keys(), "the menu has the focus, not the text");
+        let _ = app.update(Message::PaletteClose);
+        assert_eq!(app.context, None);
+        assert!(app.editor_takes_keys());
+    }
+
+    #[test]
+    fn choosing_an_item_closes_the_menu_and_cut_then_undo_brings_the_text_back() {
+        let (mut app, _) = App::with_config(english(), None);
+        type_text(&mut app, "abc");
+        let _ = app.update(Message::Edit(EditAction::SelectAll));
+        let _ = app.update(Message::ContextOpen(iced::Point::new(1.0, 1.0)));
+        let _ = app.update(Message::ContextItem(Item::Cut));
+        assert_eq!(app.context, None);
+        assert_eq!(app.tabs[0].text(), "");
+        let _ = app.update(Message::ContextItem(Item::Undo));
+        assert_eq!(app.tabs[0].text(), "abc");
+    }
+
+    #[test]
+    fn items_that_cannot_act_do_nothing() {
+        let (mut app, _) = App::with_config(english(), None);
+        type_text(&mut app, "abc");
+        // no selection: delete and cut would remove the character at the cursor
+        let _ = app.update(Message::ContextItem(Item::Delete));
+        let _ = app.update(Message::ContextItem(Item::Cut));
+        assert_eq!(app.tabs[0].text(), "abc");
+    }
+
+    #[test]
+    fn the_context_menu_does_not_change_a_read_only_buffer() {
+        let mut app = app_with("ctx-ro", "b.bin", b"a\0b");
+        let before = app.tabs[0].text();
+        let _ = app.update(Message::Edit(EditAction::SelectAll));
+        for item in [Item::Delete, Item::Cut, Item::Paste, Item::Undo] {
+            let _ = app.update(Message::ContextItem(item));
+        }
+        assert_eq!(app.tabs[0].text(), before);
+    }
+
+    #[test]
+    fn a_pasted_text_goes_in_at_the_cursor_and_nothing_pasted_changes_nothing() {
+        let (mut app, _) = App::with_config(english(), None);
+        let _ = app.update(Message::Pasted(Some("xy".into())));
+        assert_eq!(app.tabs[0].text(), "xy");
+        let _ = app.update(Message::Pasted(None));
+        assert_eq!(app.tabs[0].text(), "xy");
     }
 
     #[test]
