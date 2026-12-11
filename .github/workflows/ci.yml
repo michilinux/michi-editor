@@ -42,13 +42,22 @@ jobs:
       - name: Packages
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends rpm
+          sudo apt-get install -y -qq --no-install-recommends rpm shellcheck
+          shellcheck dist/install.sh dist/stage.sh dist/release-notes.sh dist/package/*.sh
           cargo build --release --locked
           out=target/ci-packages
           dist/package/tarball.sh target/release/michi-editor "$out"
           dist/package/deb.sh target/release/michi-editor "$out"
           dist/package/rpm.sh target/release/michi-editor "$out"
           ls -l "$out"
+          # the installer, against the packages just built, and back out again
+          ver=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          prefix=$(mktemp -d)
+          (cd "$out" && sha256sum michi-editor-"$ver"-x86_64.tar.gz >SHA256SUMS)
+          sh dist/install.sh --from "$out" --version "$ver" --prefix "$prefix"
+          test -x "$prefix/bin/michi-editor"
+          sh dist/install.sh --uninstall --prefix "$prefix"
+          test -z "$(find "$prefix" -type f)"
 
   # on a newer image than the build, which has a newer appstreamcli: the metadata uses `<developer id>`, from AppStream 1.0
   metadata:
