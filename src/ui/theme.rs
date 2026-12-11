@@ -42,7 +42,7 @@ impl Palette {
                 bg: Color::from_rgb8(0x16, 0x16, 0x16),
                 surface: Color::from_rgb8(0x28, 0x28, 0x28),
                 fg: Color::from_rgb8(0xF2, 0xF4, 0xF8),
-                dim: Color::from_rgb8(0xDF, 0xDF, 0xE0),
+                dim: Color::from_rgb8(0xA8, 0xA8, 0xAA),
                 border: Color::from_rgb8(0x48, 0x48, 0x48),
                 accent: Color::from_rgb8(0xFF, 0x9F, 0x43),
                 accent_text: Color::from_rgb8(0xFF, 0x9F, 0x43),
@@ -120,5 +120,29 @@ mod tests {
         ] {
             assert_eq!(light.kind_colors()[kind as usize], light.kind_color(kind));
         }
+    }
+
+    /// WCAG contrast ratio between two colours.
+    fn contrast(a: Color, b: Color) -> f32 {
+        let luminance = |c: Color| {
+            let linear = |x: f32| {
+                if x <= 0.03928 {
+                    x / 12.92
+                } else {
+                    ((x + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
+        };
+        let (hi, lo) = (luminance(a).max(luminance(b)), luminance(a).min(luminance(b)));
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    #[test]
+    fn the_dark_secondary_text_is_clearly_dimmer_than_the_primary_and_still_legible() {
+        let dark = Palette::of(Variant::Dark);
+        let secondary = contrast(dark.dim, dark.surface);
+        assert!(secondary >= 4.5, "too faint to read: {secondary:.2}");
+        assert!(secondary <= 7.0, "not dimmer than the primary text: {secondary:.2}");
     }
 }
