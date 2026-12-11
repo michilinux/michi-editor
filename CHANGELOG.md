@@ -6,4 +6,10 @@
 - Word wrap and line numbers are drawn by the widget; wrapping measures wide characters and tabs in columns; the cursor stays on the row you mean at a wrap break.
 - Input method (IME) composition is shown at the cursor and undone one composition at a time.
 - The status line counts characters, not bytes.
+- The interface is in English by default, or in Spanish: it follows the system's language, or the choice made with "Change language…" in the palette.
+- The interface uses Ubuntu and the text uses Hack, the fonts the Michi Linux identity defines. Hack must be installed; without it the text uses the system's monospace font.
+- Text is one step larger: 15 px in the editor, and one pixel more in the interface.
+- With Num Lock on, a numpad key types its digit instead of moving the cursor.
+- The command palette opens with F1 or Ctrl+Shift+P. Its lists are in alphabetical order, and its shortcuts are dimmer than its entries.
+- In the dark theme, secondary text is dimmer: it is #A8A8AA, not #DFDFE0.
 - First release: tabs, highlighting for INI/TOML/JSON/YAML/Markdown, find and replace, command palette, Michi Carbonfox themes.
