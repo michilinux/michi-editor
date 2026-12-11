@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A right press over the text opens a menu with undo, redo, cut, copy, paste, delete and select all. The items that cannot act now are greyed out.
 ## 0.1.0-rc2 - 2026-12-11
 
 - A second launch opens its files as tabs in the running window; `--new-window` opens a separate one.
