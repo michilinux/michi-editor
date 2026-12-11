@@ -186,6 +186,11 @@ impl Editor {
     }
 
     /// Bytes of removed and inserted text the history holds: what undoing costs in memory.
+    /// How many undone steps redo can bring back.
+    pub fn redo_steps(&self) -> usize {
+        self.history.redo_steps()
+    }
+
     pub fn history_bytes(&self) -> usize {
         self.history.bytes()
     }

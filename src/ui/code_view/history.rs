@@ -122,6 +122,11 @@ impl History {
         self.undo.len()
     }
 
+    /// How many undone steps redo can bring back.
+    pub fn redo_steps(&self) -> usize {
+        self.redo.len()
+    }
+
     pub fn bytes(&self) -> usize {
         self.bytes
     }
@@ -228,6 +233,18 @@ mod tests {
         let (e, b, a) = typed(6, "c");
         h.record(e, Kind::Typing, b, a);
         assert_eq!(h.steps(), 3);
+    }
+
+    #[test]
+    fn redo_steps_count_what_undo_put_back() {
+        let mut h = History::default();
+        let (e, b, a) = typed(0, "a");
+        h.record(e, Kind::Typing, b, a);
+        assert_eq!(h.redo_steps(), 0);
+        h.undo();
+        assert_eq!(h.redo_steps(), 1);
+        h.redo();
+        assert_eq!(h.redo_steps(), 0);
     }
 
     #[test]

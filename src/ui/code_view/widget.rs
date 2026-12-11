@@ -244,6 +244,8 @@ struct State<P> {
 pub struct CodeView<'a, Message> {
     editor: &'a Editor,
     on_action: Box<dyn Fn(Action) -> Message + 'a>,
+    /// Asked for the window position of a right press over the text.
+    on_context: Option<Box<dyn Fn(Point) -> Message + 'a>>,
     font: Font,
     size: Pixels,
     line_height: f32,
@@ -266,6 +268,7 @@ impl<'a, Message> CodeView<'a, Message> {
         CodeView {
             editor,
             on_action: Box::new(on_action),
+            on_context: None,
             font,
             size: size.into(),
             line_height,
@@ -275,6 +278,13 @@ impl<'a, Message> CodeView<'a, Message> {
             gutter: true,
             accepts_keys: true,
         }
+    }
+
+    /// Asks `on_context` with the window position of a right press over the text, so the application
+    /// can open a menu there. The cursor does not move: the menu acts on the current selection.
+    pub fn on_context_menu(mut self, on_context: impl Fn(Point) -> Message + 'a) -> Self {
+        self.on_context = Some(Box::new(on_context));
+        self
     }
 
     /// Wraps lines at the width of the view. The scroll area should then scroll only vertically.
@@ -633,6 +643,13 @@ where
                         extend: state.modifiers.get().shift(),
                         upstream,
                     }));
+                    shell.capture_event();
+                    shell.request_redraw();
+                }
+            }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) => {
+                if let (Some(point), Some(on_context)) = (cursor.position_over(bounds), &self.on_context) {
+                    shell.publish(on_context(point));
                     shell.capture_event();
                     shell.request_redraw();
                 }
