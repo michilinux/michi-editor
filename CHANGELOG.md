@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.0-rc2 - 2026-12-11
+
 - A second launch opens its files as tabs in the running window; `--new-window` opens a separate one.
 
 ## 0.1.0-rc1 - 2026-12-11
