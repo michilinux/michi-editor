@@ -23,6 +23,7 @@ fn main() -> iced::Result {
         app::App::view,
     )
     .title("michi-editor")
+    .default_font(app::ui_font())
     .subscription(app::App::subscription)
     .window(window::Settings {
         size: iced::Size::new(960.0, 640.0),

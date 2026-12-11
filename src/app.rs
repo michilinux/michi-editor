@@ -16,6 +16,15 @@ use crate::ui::findbar;
 use crate::ui::theme::{Palette, Variant};
 use crate::ui::{about, palette as palette_ui, statusbar, tabbar};
 
+/// The interface font, as the distribution defines it (Ubuntu), and the text font (Hack). Both are
+/// looked up by name through fontconfig, so nothing is bundled.
+pub const EDITOR_FONT: &str = "Hack";
+pub const UI_FONT: &str = "Ubuntu";
+
+pub fn ui_font() -> iced::Font {
+    iced::Font::with_name(UI_FONT)
+}
+
 pub struct App {
     tabs: Vec<Buffer>,
     active: usize,
@@ -103,7 +112,7 @@ impl App {
         let font = config
             .font
             .as_deref()
-            .map_or(iced::Font::with_name("Noto Sans Mono"), |name| {
+            .map_or(iced::Font::with_name(EDITOR_FONT), |name| {
                 iced::Font::with_name(Box::leak(name.to_string().into_boxed_str()))
             });
         let app = App {
@@ -1193,5 +1202,27 @@ mod tests {
         assert_eq!(app.tabs[0].title(app.lang), "sin título");
         let _ = app.update(Message::OpenPalette);
         assert_eq!(app.open_palette.as_ref().unwrap().labels()[0], "Abrir archivo…");
+    }
+
+    #[test]
+    fn the_text_is_hack_and_the_interface_is_ubuntu_as_the_distro_defines() {
+        let (app, _) = App::with_config(english(), None);
+        assert_eq!(app.settings.font, iced::Font::with_name("Hack"));
+        assert_eq!(ui_font(), iced::Font::with_name("Ubuntu"));
+    }
+
+    #[test]
+    fn a_font_in_the_config_replaces_hack_for_the_text() {
+        let config = Config {
+            font: Some("DejaVu Sans Mono".into()),
+            ..english()
+        };
+        let (app, _) = App::with_config(config, None);
+        assert_eq!(app.settings.font, iced::Font::with_name("DejaVu Sans Mono"));
+        assert_eq!(
+            ui_font(),
+            iced::Font::with_name("Ubuntu"),
+            "the interface keeps its font"
+        );
     }
 }
