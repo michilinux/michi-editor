@@ -8,6 +8,11 @@ A light, fast plain-text editor for configuration files (INI/CONF, TOML, JSON, Y
 Michi Linux. Flat look, themed with Michi Carbonfox (dark and light). It draws on the CPU, so it needs no GPU
 drivers.
 
+<p align="center">
+  <img src="assets/screenshots/dark.png" width="48%" alt="michi-editor, dark theme">
+  <img src="assets/screenshots/light.png" width="48%" alt="michi-editor, light theme">
+</p>
+
 ## Features
 
 - Tabs, with a prompt before closing unsaved work
