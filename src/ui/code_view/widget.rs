@@ -432,6 +432,19 @@ fn keys(key: &Key, modifiers: Modifiers, text: Option<&str>, page: isize) -> Key
     let word = modifiers.command();
     let motion = |m| Keys::Actions(vec![Action::Move { motion: m, select }]);
     let one = |a| Keys::Actions(vec![a]);
+    // The text the platform gives is what the key types, whatever its name: with Num Lock on, the
+    // numpad's 1 is End with the text "1". Shortcuts with Ctrl or Alt are never text.
+    if !modifiers.command() && !modifiers.alt() {
+        let typed: Vec<Action> = text
+            .unwrap_or("")
+            .chars()
+            .filter(|c| !c.is_control())
+            .map(Action::Insert)
+            .collect();
+        if !typed.is_empty() {
+            return Keys::Actions(typed);
+        }
+    }
     match key.as_ref() {
         Key::Named(Named::ArrowLeft) => motion(if word { Motion::WordLeft } else { Motion::Left }),
         Key::Named(Named::ArrowRight) => motion(if word { Motion::WordRight } else { Motion::Right }),
@@ -455,13 +468,7 @@ fn keys(key: &Key, modifiers: Modifiers, text: Option<&str>, page: isize) -> Key
             "y" => one(Action::Redo),
             _ => Keys::Ignore,
         },
-        _ if modifiers.command() || modifiers.alt() => Keys::Ignore,
-        _ => match text {
-            Some(t) if t.chars().any(|c| !c.is_control()) => {
-                Keys::Actions(t.chars().filter(|c| !c.is_control()).map(Action::Insert).collect())
-            }
-            _ => Keys::Ignore,
-        },
+        _ => Keys::Ignore,
     }
 }
 
@@ -1054,6 +1061,39 @@ mod tests {
         assert_eq!(
             press(Key::Character("a".into()), Modifiers::empty(), Some("\u{7f}")),
             Keys::Ignore
+        );
+    }
+
+    #[test]
+    fn a_numpad_key_types_its_digit_when_num_lock_is_on() {
+        // With Num Lock on, the numpad's keys arrive under their navigation names, with the digit as the text.
+        let type_ = |c: char| Keys::Actions(vec![Action::Insert(c)]);
+        assert_eq!(press(named(Named::End), Modifiers::empty(), Some("1")), type_('1'));
+        assert_eq!(
+            press(named(Named::ArrowDown), Modifiers::empty(), Some("2")),
+            type_('2')
+        );
+        assert_eq!(press(named(Named::Delete), Modifiers::empty(), Some(".")), type_('.'));
+        assert_eq!(press(named(Named::Insert), Modifiers::empty(), Some("0")), type_('0'));
+    }
+
+    #[test]
+    fn a_numpad_key_navigates_when_num_lock_is_off() {
+        assert_eq!(
+            press(named(Named::End), Modifiers::empty(), None),
+            mv(Motion::LineEnd, false)
+        );
+        assert_eq!(
+            press(named(Named::Delete), Modifiers::empty(), None),
+            Keys::Actions(vec![Action::Delete])
+        );
+    }
+
+    #[test]
+    fn a_shortcut_with_text_is_still_a_shortcut() {
+        assert_eq!(
+            press(named(Named::End), Modifiers::CTRL, Some("1")),
+            mv(Motion::DocEnd, false)
         );
     }
 
