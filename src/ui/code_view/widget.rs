@@ -648,7 +648,9 @@ where
                 }
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) => {
-                if let (Some(point), Some(on_context)) = (cursor.position_over(bounds), &self.on_context) {
+                // The visible part of the editor, not only the rows: a press on the blank area under the
+                // text opens the menu too.
+                if let (Some(point), Some(on_context)) = (cursor.position_over(*viewport), &self.on_context) {
                     shell.publish(on_context(point));
                     shell.capture_event();
                     shell.request_redraw();
