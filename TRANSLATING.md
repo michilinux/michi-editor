@@ -19,7 +19,7 @@ Everything the interface shows lives in `src/i18n.rs`:
 - `fn text(lang, key)`: each arm holds the English and the Spanish texts side by side, so a key without
   one of them does not compile.
 - Texts with values have a function of their own: `replaced`, `cannot_open`, `cannot_save`,
-  `cannot_reopen`, `settings_not_saved`, `cannot_encode` and `version`. Keep their arguments in the same
+  `cannot_reopen`, `settings_not_saved`, `cannot_encode`, `unsaved_changes` and `version`. Keep their arguments in the same
   order, and put the value where the target language reads naturally.
 
 Do not translate keyboard shortcuts, file format names (TOML, JSON, ...), syntax names or encoding names.
