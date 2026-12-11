@@ -60,7 +60,7 @@ else
     # the latest release is the one GitHub redirects /releases/latest to; pre-releases are never "latest"
     tag=$(curl -fsSIL -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest")
     version=${tag##*/v}
-    [ -n "$version" ] && [ "$version" != "$tag" ] || die "could not find the latest version"
+    if [ -z "$version" ] || [ "$version" = "$tag" ]; then die "could not find the latest version"; fi
   fi
   base=https://github.com/$repo/releases/download/v$version
   curl -fsSL -o "$work/SHA256SUMS" "$base/SHA256SUMS"
