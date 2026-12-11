@@ -15,4 +15,5 @@
 - The command palette opens with F1 or Ctrl+Shift+P. Its lists are in alphabetical order, and its shortcuts are dimmer than its entries.
 - In the dark theme, secondary text is dimmer: it is #A8A8AA, not #DFDFE0.
 - Releases come as an RPM, a deb, an AppImage and a tarball for x86_64, with `SHA256SUMS`. `install.sh` installs the tarball without a package manager, after checking it against `SHA256SUMS`.
+- A second launch opens its files as tabs in the running window; `--new-window` opens a separate one.
 - First release: tabs, highlighting for INI/TOML/JSON/YAML/Markdown, find and replace, command palette, Michi Carbonfox themes.

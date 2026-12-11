@@ -94,6 +94,7 @@ The interface's text is in `src/i18n.rs`. How to add a language, step by step, i
 
 - The cursor cannot go to an empty line after a file's final newline; the newline is kept when you save.
 - Replace all that removes the final newline gets it back on save.
+- One window per user: a launch while the editor runs hands its files to that window as new tabs and exits. `michi-editor --new-window FILE` opens a separate window instead.
 
 ## License
 
