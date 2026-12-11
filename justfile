@@ -26,6 +26,12 @@ test:
 install: build
     dist/stage.sh target/release/michi-editor "" "$HOME/.local"
 
+# Build the tarball, deb and rpm into target/packages (the AppImage needs appimagetool; CI builds it)
+package: build
+    dist/package/tarball.sh target/release/michi-editor target/packages
+    dist/package/deb.sh target/release/michi-editor target/packages
+    dist/package/rpm.sh target/release/michi-editor target/packages
+
 # Format the code
 fmt:
     cargo fmt
