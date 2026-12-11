@@ -63,6 +63,16 @@ too. One limit: a single line of a megabyte is heavy without word wrap (about 30
 
 Other recipes: `just run`, `just dev`, `just test`, `just fmt`, `just lint`, `just check` (lint and tests).
 
+## Install
+
+From the [releases](https://github.com/michilinux/michi-editor/releases) page, as an RPM, a deb, an AppImage or a
+tarball. Or with the installer, which checks the download against `SHA256SUMS` before it copies anything:
+
+    curl -fsSL https://github.com/michilinux/michi-editor/releases/latest/download/install.sh | sh
+
+It installs under `~/.local`. For the whole system: `... | sudo sh -s -- --prefix /usr/local`. To remove what it
+installed, run the same command with `-s -- --uninstall` (and the same `--prefix`).
+
 ## Settings
 
 Kept in `$XDG_CONFIG_HOME/michi-editor/config.toml` (or `~/.config/michi-editor/config.toml`) as plain
