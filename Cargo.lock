@@ -1300,7 +1300,7 @@ dependencies = [
 
 [[package]]
 name = "michi-editor"
-version = "0.1.0"
+version = "0.1.0-rc1"
 dependencies = [
  "chardetng",
  "encoding_rs",
