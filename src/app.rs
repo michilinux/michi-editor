@@ -92,6 +92,8 @@ pub enum Message {
     NewTab,
     OpenDialog,
     PickedOpen(Vec<PathBuf>),
+    /// Files another launch handed to the running editor (see `instance`).
+    HandedOver(Vec<PathBuf>),
     Save,
     SaveAs,
     PickedSave(usize, Option<PathBuf>),
@@ -229,6 +231,11 @@ impl App {
             Message::NextTab => self.active = (self.active + 1) % self.tabs.len(),
             Message::OpenDialog => return Task::perform(files::pick_open(), Message::PickedOpen),
             Message::PickedOpen(paths) => self.open_all(paths),
+            Message::HandedOver(paths) => {
+                self.open_all(paths);
+                // the launch that handed them over is the user's last action: the window comes to the front
+                return iced::window::latest().and_then(iced::window::gain_focus);
+            }
             Message::Save => return self.save(self.active),
             Message::SaveAs => return self.save_as(self.active),
             Message::PickedSave(i, Some(path)) if i < self.tabs.len() => {
@@ -548,7 +555,8 @@ impl App {
         });
         let close = iced::window::close_requests().map(|_| Message::WindowClose);
         let resized = iced::window::resize_events().map(|_| Message::Resized);
-        iced::Subscription::batch([keys, close, resized])
+        let handed = iced::Subscription::run(crate::instance::incoming).map(Message::HandedOver);
+        iced::Subscription::batch([keys, close, resized, handed])
     }
 
     /// Whether the text area gets the keys: not while the palette, the about page or the find bar is
