@@ -21,23 +21,23 @@ pub fn view<'a>(buffer: &'a Buffer, notice: Option<&'a str>, p: &Palette, lang: 
     if let Some(notice) = notice {
         bar = bar.push(
             text(notice)
-                .size(12)
+                .size(13)
                 .color(if is_error(notice) { p.error } else { p.dim }),
         );
     }
     bar = bar.push(sep(&p)).push(Space::new().width(Length::Fill));
     if buffer.read_only {
-        bar = bar.push(text(i18n::text(lang, Key::ReadOnly)).size(12).color(p.accent_text));
+        bar = bar.push(text(i18n::text(lang, Key::ReadOnly)).size(13).color(p.accent_text));
     }
     bar = bar
         .push(sep(&p))
         .push(link(buffer.encoding.name(), Message::PickEncoding, &p, p.dim))
         .push(sep(&p))
-        .push(text(buffer.eol.label()).size(12).color(p.dim))
+        .push(text(buffer.eol.label()).size(13).color(p.dim))
         .push(sep(&p))
         .push(link(buffer.syntax.name(), Message::PickSyntax, &p, p.fg))
         .push(sep(&p))
-        .push(text(format!("Ln {}, Col {}", line, column)).size(12).color(p.dim));
+        .push(text(format!("Ln {}, Col {}", line, column)).size(13).color(p.dim));
     container(bar.spacing(14).padding([0, 12]))
         .height(HEIGHT)
         .center_y(HEIGHT)
@@ -76,7 +76,7 @@ fn sep<'a>(p: &Palette) -> Element<'a, Message> {
 
 fn link<'a>(label: &'a str, message: Message, p: &Palette, color: iced::Color) -> Element<'a, Message> {
     let p = *p;
-    button(text(label).size(12))
+    button(text(label).size(13))
         .padding([0, 4])
         .on_press(message)
         .style(move |_, status| button::Style {

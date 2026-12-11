@@ -21,7 +21,7 @@ pub fn view<'a>(state: &'a State, count: usize, p: &Palette, lang: Lang) -> Elem
     let field = |placeholder: &'static str, value: &'a str, on_input: fn(String) -> Message| {
         text_input(placeholder, value)
             .on_input(on_input)
-            .size(13)
+            .size(14)
             .padding([3, 8])
             .width(220)
             .style(move |_, _| text_input::Style {
@@ -39,7 +39,7 @@ pub fn view<'a>(state: &'a State, count: usize, p: &Palette, lang: Lang) -> Elem
             .on_submit(Message::FindNext),
         action("‹", Message::FindPrev, &p),
         action("›", Message::FindNext, &p),
-        text(format!("{count}")).size(12).color(p.dim),
+        text(format!("{count}")).size(13).color(p.dim),
     ]
     .spacing(6)
     .align_y(Alignment::Center);
@@ -66,7 +66,7 @@ pub fn view<'a>(state: &'a State, count: usize, p: &Palette, lang: Lang) -> Elem
 
 fn action<'a>(label: &'a str, message: Message, p: &Palette) -> Element<'a, Message> {
     let p = *p;
-    button(text(label).size(12))
+    button(text(label).size(13))
         .padding([2, 8])
         .on_press(message)
         .style(move |_, status| button::Style {

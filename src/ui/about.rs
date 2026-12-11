@@ -11,7 +11,7 @@ const WIDTH: f32 = 380.0;
 /// The "About" modal, over the same kind of scrim as the palette.
 pub fn view<'a>(p: &Palette, lang: Lang) -> Element<'a, Message> {
     let p = *p;
-    let close = button(text(i18n::text(lang, Key::Close)).size(12).color(p.fg))
+    let close = button(text(i18n::text(lang, Key::Close)).size(13).color(p.fg))
         .padding([4, 16])
         .on_press(Message::AboutClose)
         .style(move |_, status| button::Style {
@@ -37,16 +37,16 @@ pub fn view<'a>(p: &Palette, lang: Lang) -> Element<'a, Message> {
             ))
             .width(64)
             .height(64),
-            text("michi-editor").size(20).color(p.accent_text),
+            text("michi-editor").size(21).color(p.accent_text),
             text(i18n::version(lang, env!("CARGO_PKG_VERSION")))
-                .size(12)
+                .size(13)
                 .color(p.dim),
             Space::new().height(8.0),
-            text(i18n::text(lang, Key::Tagline)).size(13).color(p.fg),
-            text(i18n::text(lang, Key::Formats)).size(12).color(p.dim),
+            text(i18n::text(lang, Key::Tagline)).size(14).color(p.fg),
+            text(i18n::text(lang, Key::Formats)).size(13).color(p.dim),
             Space::new().height(8.0),
-            text(i18n::text(lang, Key::License)).size(12).color(p.dim),
-            text("github.com/michilinux/michi-editor").size(12).color(p.dim),
+            text(i18n::text(lang, Key::License)).size(13).color(p.dim),
+            text("github.com/michilinux/michi-editor").size(13).color(p.dim),
             Space::new().height(12.0),
             close,
         ]

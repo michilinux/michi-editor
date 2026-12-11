@@ -25,7 +25,7 @@ pub fn view<'a>(
         let is_active = i == active;
         let marker = if buffer.dirty { "•" } else { "×" };
         let title = text(buffer.title(lang))
-            .size(13)
+            .size(14)
             .color(if is_active { p.fg } else { p.dim });
         // A tab being closed with unsaved changes asks right there, without a modal.
         let label = if closing == Some(i) {
@@ -38,7 +38,7 @@ pub fn view<'a>(
         } else {
             row![
                 title,
-                button(text(marker).size(13).color(p.dim))
+                button(text(marker).size(14).color(p.dim))
                     .padding([0, 4])
                     .on_press(Message::CloseTab(i))
                     .style(move |_, status| flat(&p, status)),
@@ -72,7 +72,7 @@ pub fn view<'a>(
         ];
         bar = bar.push(tab).push(rule(&p));
     }
-    let new = button(container(text("+").size(15).color(p.dim)).center_y(Length::Fill))
+    let new = button(container(text("+").size(16).color(p.dim)).center_y(Length::Fill))
         .padding([0, 12])
         .height(Length::Fill)
         .on_press(Message::NewTab)
@@ -133,7 +133,7 @@ fn hline<'a>(p: &Palette) -> Element<'a, Message> {
 
 fn ask<'a>(label: &'a str, message: Message, p: &Palette) -> Element<'a, Message> {
     let p = *p;
-    button(text(label).size(12).color(p.accent_text))
+    button(text(label).size(13).color(p.accent_text))
         .padding([0, 4])
         .on_press(message)
         .style(move |_, status| flat(&p, status))

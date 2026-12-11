@@ -33,9 +33,9 @@ pub fn view<'a>(open: &'a Open, p: &Palette) -> Element<'a, Message> {
         let selected = row == open.selected;
         list = list.push(
             button(row![
-                text(labels[i].clone()).size(13),
+                text(labels[i].clone()).size(14),
                 Space::new().width(Length::Fill),
-                text(shortcut(open, i)).size(11).color(p.dim),
+                text(shortcut(open, i)).size(12).color(p.dim),
             ])
             .width(Length::Fill)
             .padding([5, 12])
@@ -53,14 +53,14 @@ pub fn view<'a>(open: &'a Open, p: &Palette) -> Element<'a, Message> {
         );
     }
     if visible.is_empty() {
-        list = list.push(container(text(i18n::text(open.lang, Key::NoResults)).size(13).color(p.dim)).padding([5, 12]));
+        list = list.push(container(text(i18n::text(open.lang, Key::NoResults)).size(14).color(p.dim)).padding([5, 12]));
     }
 
     let field = text_input(i18n::text(open.lang, Key::TypeCommand), &open.query)
         .id(input_id())
         .on_input(Message::PaletteQuery)
         .on_submit(Message::PaletteSubmit)
-        .size(14)
+        .size(15)
         .padding([8, 12])
         .style(move |_, _| text_input::Style {
             // Transparent, so the panel's own border stays visible around the field.

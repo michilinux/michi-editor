@@ -6,8 +6,8 @@ use crate::buffer::Buffer;
 use crate::ui::code_view::{CodeView, Style, widget::PAD as VIEW_PAD};
 use crate::ui::theme::Palette;
 
-pub const FONT_SIZE: f32 = 14.0;
-pub const LINE_HEIGHT: f32 = 20.0;
+pub const FONT_SIZE: f32 = 15.0;
+pub const LINE_HEIGHT: f32 = 21.0;
 /// Space around the text, inside the scrolled area.
 pub const PAD: f32 = VIEW_PAD;
 const SCROLLBAR: f32 = 8.0;
