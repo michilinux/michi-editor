@@ -56,13 +56,16 @@ pub fn view<'a>(index: usize, name: &str, p: &Palette, lang: Lang) -> Element<'a
         .style(move |_| container::Style {
             background: Some(p.surface.into()),
             border: p.rounded(10.0),
-            shadow: Palette::shadow(),
             ..container::Style::default()
         });
 
     // A click outside the dialog is the same as cancelling.
     let scrim = mouse_area(Space::new().width(Length::Fill).height(Length::Fill)).on_press(Message::CloseCancel);
-    stack![opaque(scrim), container(opaque(panel)).center(Length::Fill),].into()
+    stack![
+        opaque(scrim),
+        container(opaque(Palette::halo(panel))).center(Length::Fill),
+    ]
+    .into()
 }
 
 /// The palette's dark text, on the orange fill in both themes.

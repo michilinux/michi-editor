@@ -111,13 +111,20 @@ impl Palette {
         }
     }
 
-    /// The soft shadow under modals.
-    pub fn shadow() -> iced::Shadow {
-        iced::Shadow {
-            color: Color::from_rgba8(0, 0, 0, 0.55),
-            offset: iced::Vector::new(0.0, 16.0),
-            blur_radius: 40.0,
-        }
+    /// A soft dark halo around a modal. The renderer's blurred shadow paints over the content, so the halo is
+    /// stacked rounded layers instead.
+    pub fn halo<'a, M: 'a>(panel: impl Into<iced::Element<'a, M>>) -> iced::Element<'a, M> {
+        let layer = |content: iced::Element<'a, M>, pad: f32, alpha: f32| -> iced::Element<'a, M> {
+            iced::widget::container(content)
+                .padding(pad)
+                .style(move |_| iced::widget::container::Style {
+                    background: Some(Color::from_rgba8(0, 0, 0, alpha).into()),
+                    border: iced::border::rounded(10.0 + pad * 2.0),
+                    ..Default::default()
+                })
+                .into()
+        };
+        layer(layer(layer(panel.into(), 4.0, 0.10), 4.0, 0.08), 4.0, 0.06)
     }
 
     pub fn edge(&self) -> Border {

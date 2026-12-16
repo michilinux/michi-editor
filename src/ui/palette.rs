@@ -51,7 +51,14 @@ pub fn view<'a>(open: &'a Open, p: &Palette) -> Element<'a, Message> {
                 container(text(keys).size(11).font(iced::Font::MONOSPACE).color(p.faint))
                     .padding([2, 6])
                     .style(move |_| container::Style {
-                        background: Some(iced::Color { a: 0.5, ..p.border }.into()),
+                        background: Some(
+                            if p.bg.r < 0.5 {
+                                iced::Color::from_rgb8(0x38, 0x38, 0x38)
+                            } else {
+                                iced::Color::from_rgb8(0xD7, 0xD7, 0xD3)
+                            }
+                            .into(),
+                        ),
                         border: border::rounded(4),
                         ..container::Style::default()
                     }),
@@ -119,7 +126,6 @@ pub fn view<'a>(open: &'a Open, p: &Palette) -> Element<'a, Message> {
     .style(move |_| container::Style {
         background: Some(p.surface.into()),
         border: p.rounded(10.0),
-        shadow: Palette::shadow(),
         ..container::Style::default()
     });
 
@@ -131,10 +137,12 @@ pub fn view<'a>(open: &'a Open, p: &Palette) -> Element<'a, Message> {
     let backdrop = mouse_area(scrim).on_press(Message::PaletteClose);
     stack![
         opaque(backdrop),
-        container(opaque(panel)).center_x(Length::Fill).padding(iced::Padding {
-            top: 48.0,
-            ..Default::default()
-        })
+        container(opaque(Palette::halo(panel)))
+            .center_x(Length::Fill)
+            .padding(iced::Padding {
+                top: 48.0,
+                ..Default::default()
+            })
     ]
     .into()
 }

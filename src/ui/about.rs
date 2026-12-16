@@ -84,7 +84,6 @@ pub fn view<'a>(p: &Palette, lang: Lang) -> Element<'a, Message> {
     .style(move |_| container::Style {
         background: Some(p.surface.into()),
         border: p.rounded(10.0),
-        shadow: Palette::shadow(),
         ..container::Style::default()
     });
     let scrim = container(Space::new().width(Length::Fill).height(Length::Fill)).style(|_| container::Style {
@@ -93,7 +92,7 @@ pub fn view<'a>(p: &Palette, lang: Lang) -> Element<'a, Message> {
     });
     stack![
         opaque(mouse_area(scrim).on_press(Message::AboutClose)),
-        container(opaque(panel)).center(Length::Fill)
+        container(opaque(Palette::halo(panel))).center(Length::Fill)
     ]
     .into()
 }
