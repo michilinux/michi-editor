@@ -1,5 +1,6 @@
+use iced::widget::svg::{self, Svg};
 use iced::widget::{Space, button, column, container, mouse_area, opaque, row, stack, text, text_input};
-use iced::{Element, Length, border};
+use iced::{Alignment, Element, Length, border};
 
 use crate::app::Message;
 use crate::i18n::{self, Key};
@@ -28,32 +29,55 @@ pub fn view<'a>(open: &'a Open, p: &Palette) -> Element<'a, Message> {
     let labels = open.labels();
     let visible = open.visible();
 
-    let mut list = column![].width(Length::Fill);
+    let mut list = column![].width(Length::Fill).padding([6, 6]).spacing(2);
     for (row, &i) in visible.iter().take(ROWS).enumerate() {
         let selected = row == open.selected;
+        // The 3px orange bar on the left edge of the selected row.
+        let bar = container(Space::new().width(3.0).height(16.0)).style(move |_| container::Style {
+            background: selected.then(|| p.accent.into()),
+            border: border::rounded(2),
+            ..container::Style::default()
+        });
+        let keys = shortcut(open, i);
+        let mut line = row![
+            bar,
+            Space::new().width(9.0),
+            text(labels[i].clone()).size(14),
+            Space::new().width(Length::Fill)
+        ]
+        .align_y(Alignment::Center);
+        if !keys.is_empty() {
+            line = line.push(
+                container(text(keys).size(11).font(iced::Font::MONOSPACE).color(p.faint))
+                    .padding([2, 6])
+                    .style(move |_| container::Style {
+                        background: Some(iced::Color { a: 0.5, ..p.border }.into()),
+                        border: border::rounded(4),
+                        ..container::Style::default()
+                    }),
+            );
+        }
         list = list.push(
-            button(row![
-                text(labels[i].clone()).size(14),
-                Space::new().width(Length::Fill),
-                text(shortcut(open, i)).size(12).color(p.dim),
-            ])
-            .width(Length::Fill)
-            .padding([5, 12])
-            .on_press(Message::PaletteRun(i))
-            .style(move |_, status| button::Style {
-                background: if selected {
-                    Some(p.accent_tint.into())
-                } else {
-                    (status != button::Status::Active).then(|| p.hover.into())
-                },
-                text_color: p.fg,
-                border: border::rounded(0),
-                ..button::Style::default()
-            }),
+            button(line)
+                .width(Length::Fill)
+                .padding(iced::Padding {
+                    top: 7.0,
+                    bottom: 7.0,
+                    left: 0.0,
+                    right: 10.0,
+                })
+                .on_press(Message::PaletteRun(i))
+                .style(move |_, status| button::Style {
+                    background: (selected || status != button::Status::Active).then(|| p.hover.into()),
+                    text_color: p.fg,
+                    border: border::rounded(6),
+                    ..button::Style::default()
+                }),
         );
     }
     if visible.is_empty() {
-        list = list.push(container(text(i18n::text(open.lang, Key::NoResults)).size(14).color(p.dim)).padding([5, 12]));
+        list =
+            list.push(container(text(i18n::text(open.lang, Key::NoResults)).size(14).color(p.faint)).padding([7, 12]));
     }
 
     let field = text_input(i18n::text(open.lang, Key::TypeCommand), &open.query)
@@ -61,16 +85,25 @@ pub fn view<'a>(open: &'a Open, p: &Palette) -> Element<'a, Message> {
         .on_input(Message::PaletteQuery)
         .on_submit(Message::PaletteSubmit)
         .size(15)
-        .padding([8, 12])
+        .padding([6, 0])
         .style(move |_, _| text_input::Style {
-            // Transparent, so the panel's own border stays visible around the field.
             background: iced::Color::TRANSPARENT.into(),
             border: iced::Border { width: 0.0, ..p.edge() },
-            icon: p.dim,
-            placeholder: p.dim,
+            icon: p.faint,
+            placeholder: p.faint,
             value: p.fg,
             selection: p.selection,
         });
+    let search = Svg::new(svg::Handle::from_memory(
+        include_bytes!("../../assets/ui/search.svg").as_slice(),
+    ))
+    .width(15)
+    .height(15)
+    .style(move |_, _| svg::Style { color: Some(p.faint) });
+    let field = row![search, field]
+        .spacing(10)
+        .align_y(Alignment::Center)
+        .padding([6, 14]);
 
     let panel = container(column![
         field,
@@ -83,14 +116,10 @@ pub fn view<'a>(open: &'a Open, p: &Palette) -> Element<'a, Message> {
         list
     ])
     .width(WIDTH)
-    // The border is 1px, so the rows inside must not be allowed to paint over it.
-    .padding(1)
     .style(move |_| container::Style {
         background: Some(p.surface.into()),
-        border: iced::Border {
-            color: p.accent,
-            ..p.edge()
-        },
+        border: p.rounded(10.0),
+        shadow: Palette::shadow(),
         ..container::Style::default()
     });
 
