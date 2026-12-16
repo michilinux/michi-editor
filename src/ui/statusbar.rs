@@ -1,4 +1,5 @@
-use iced::widget::{Space, button, container, row, text};
+use iced::widget::svg::{self, Svg};
+use iced::widget::{Space, button, column, container, row, text};
 use iced::{Alignment, Element, Length, border};
 
 use crate::app::Message;
@@ -6,47 +7,56 @@ use crate::buffer::Buffer;
 use crate::i18n::{self, Key, Lang};
 use crate::ui::theme::Palette;
 
-pub const HEIGHT: f32 = 24.0;
+pub const HEIGHT: f32 = 26.0;
 
 pub fn view<'a>(buffer: &'a Buffer, notice: Option<&'a str>, p: &Palette, lang: Lang) -> Element<'a, Message> {
     let p = *p;
     let (line, column) = position(buffer);
     let mut bar = row![link(
+        Some(include_bytes!("../../assets/ui/command.svg")),
         i18n::text(lang, Key::Palette),
         Message::OpenPalette,
         &p,
-        p.accent_text
     )]
     .align_y(Alignment::Center);
     if let Some(notice) = notice {
         bar = bar.push(
             text(notice)
                 .size(13)
-                .color(if is_error(notice) { p.error } else { p.dim }),
+                .color(if is_error(notice) { p.error } else { p.secondary }),
         );
     }
-    bar = bar.push(sep(&p)).push(Space::new().width(Length::Fill));
+    bar = bar.push(Space::new().width(Length::Fill));
     if buffer.read_only {
         bar = bar.push(text(i18n::text(lang, Key::ReadOnly)).size(13).color(p.accent_text));
     }
     bar = bar
-        .push(sep(&p))
-        .push(link(buffer.encoding.name(), Message::PickEncoding, &p, p.dim))
-        .push(sep(&p))
-        .push(text(buffer.eol.label()).size(13).color(p.dim))
-        .push(sep(&p))
-        .push(link(buffer.syntax.name(), Message::PickSyntax, &p, p.fg))
-        .push(sep(&p))
-        .push(text(format!("Ln {}, Col {}", line, column)).size(13).color(p.dim));
-    container(bar.spacing(14).padding([0, 12]))
-        .height(HEIGHT)
-        .center_y(HEIGHT)
-        .style(move |_| container::Style {
-            background: Some(p.surface.into()),
-            border: p.edge(),
-            ..container::Style::default()
-        })
-        .into()
+        .push(link(None, buffer.encoding.name(), Message::PickEncoding, &p))
+        .push(text(buffer.eol.label()).size(13).color(p.faint))
+        .push(link(None, buffer.syntax.name(), Message::PickSyntax, &p))
+        // Monospace keeps every digit the same width, so the counter does not jitter as it changes.
+        .push(
+            text(format!("Ln {}, Col {}", line, column))
+                .size(13)
+                .font(iced::Font::MONOSPACE)
+                .color(p.faint),
+        );
+    column![
+        container(Space::new().height(1.0))
+            .width(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(p.border.into()),
+                ..container::Style::default()
+            }),
+        container(bar.spacing(16).padding([0, 12]))
+            .height(HEIGHT - 1.0)
+            .center_y(HEIGHT - 1.0)
+            .style(move |_| container::Style {
+                background: Some(p.bg.into()),
+                ..container::Style::default()
+            }),
+    ]
+    .into()
 }
 
 /// The cursor's line and column as a person counts them, from 1; the column counts characters as
@@ -63,26 +73,31 @@ fn is_error(notice: &str) -> bool {
     !notice.starts_with(|c: char| c.is_ascii_digit())
 }
 
-/// A 1px vertical divider between status items.
-fn sep<'a>(p: &Palette) -> Element<'a, Message> {
-    let color = p.border;
-    container(Space::new().width(1.0).height(14.0))
-        .style(move |_| container::Style {
-            background: Some(color.into()),
-            ..container::Style::default()
-        })
-        .into()
-}
-
-fn link<'a>(label: &'a str, message: Message, p: &Palette, color: iced::Color) -> Element<'a, Message> {
+/// A quiet status item that is a 4px pill on hover, with an optional leading icon.
+fn link<'a>(icon: Option<&'static [u8]>, label: &'a str, message: Message, p: &Palette) -> Element<'a, Message> {
     let p = *p;
-    button(text(label).size(13))
-        .padding([0, 4])
+    let mut content = row![].spacing(6).align_y(Alignment::Center);
+    if let Some(icon) = icon {
+        content = content.push(
+            Svg::new(svg::Handle::from_memory(icon))
+                .width(14)
+                .height(14)
+                .style(move |_, _| svg::Style {
+                    color: Some(p.secondary),
+                }),
+        );
+    }
+    button(content.push(text(label).size(13)))
+        .padding([2, 6])
         .on_press(message)
         .style(move |_, status| button::Style {
             background: (status != button::Status::Active).then(|| p.hover.into()),
-            text_color: if status == button::Status::Active { color } else { p.fg },
-            border: border::rounded(0),
+            text_color: if status == button::Status::Active {
+                p.secondary
+            } else {
+                p.fg
+            },
+            border: border::rounded(4),
             ..button::Style::default()
         })
         .into()
