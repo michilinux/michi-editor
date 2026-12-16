@@ -1,5 +1,5 @@
 use iced::widget::svg::{self, Svg};
-use iced::widget::{Space, button, column, container, mouse_area, row, stack, text};
+use iced::widget::{Space, button, column, container, mouse_area, row, text};
 use iced::{Alignment, Element, Length, border};
 
 use crate::app::Message;
@@ -7,61 +7,49 @@ use crate::buffer::Buffer;
 use crate::i18n::Lang;
 use crate::ui::theme::Palette;
 
-pub const HEIGHT: f32 = 32.0;
-/// The tab strip without the 1px line under it.
+pub const HEIGHT: f32 = 40.0;
+/// The bar without the 1px line under it.
 const BODY: f32 = HEIGHT - 1.0;
 
 pub fn view<'a>(tabs: &'a [Buffer], active: usize, maximized: bool, p: &Palette, lang: Lang) -> Element<'a, Message> {
     let p = *p;
-    let mut bar = row![].align_y(Alignment::Center).height(BODY);
+    let mut bar = row![].align_y(Alignment::Center).height(BODY).spacing(2);
     for (i, buffer) in tabs.iter().enumerate() {
         let is_active = i == active;
-        let marker = if buffer.dirty { "•" } else { "×" };
         let title = text(buffer.title(lang))
             .size(14)
-            .color(if is_active { p.fg } else { p.dim });
-        let label = row![
-            title,
-            button(text(marker).size(14).color(p.dim))
-                .padding([0, 4])
-                .on_press(Message::CloseTab(i))
-                .style(move |_, status| flat(&p, status)),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center);
-        let tab = container(label)
-            .padding([0, 12])
-            .center_y(BODY)
+            .color(if is_active { p.fg } else { p.secondary });
+        let (marker, color) = if buffer.dirty {
+            ("•", p.accent_text)
+        } else {
+            ("×", p.faint)
+        };
+        let close = button(container(text(marker).size(14).color(color)).center(Length::Fill))
+            .width(18)
+            .height(18)
+            .padding(0)
+            .on_press(Message::CloseTab(i))
+            .style(move |_, status| flat(&p, status, 4.0));
+        let tab = container(row![title, close].spacing(8).align_y(Alignment::Center))
+            .padding([5, 10])
             .style(move |_| container::Style {
-                background: Some(if is_active { p.bg } else { p.surface }.into()),
+                background: is_active.then(|| p.surface.into()),
+                border: if is_active { p.rounded(6.0) } else { border::rounded(6) },
                 ..container::Style::default()
             });
-        // The 2px active border is a layer over the tab's bottom edge. It is a layer, not a child,
-        // because a child that fills the width would make every tab claim the spare space.
-        let underline = column![
-            Space::new().height(Length::Fill),
-            container(Space::new().height(2.0))
-                .width(Length::Fill)
-                .style(move |_| container::Style {
-                    background: is_active.then(|| p.accent.into()),
-                    ..container::Style::default()
-                }),
-        ];
-        let tab = stack![
+        bar = bar.push(
             mouse_area(tab)
                 .on_press(Message::SelectTab(i))
                 .on_middle_press(Message::CloseTab(i)),
-            underline,
-        ];
-        bar = bar.push(tab).push(rule(&p));
+        );
     }
-    let new = button(container(text("+").size(16).color(p.dim)).center_y(Length::Fill))
-        .padding([0, 12])
-        .height(Length::Fill)
+    let new = button(container(text("+").size(16).color(p.secondary)).center(Length::Fill))
+        .width(26)
+        .height(26)
+        .padding(0)
         .on_press(Message::NewTab)
-        .style(move |_, status| flat(&p, status));
+        .style(move |_, status| flat(&p, status, 6.0));
     let controls = row![
-        rule(&p),
         control(
             include_bytes!("../../assets/window/michi-minimizar-negra.svg"),
             Message::WindowMinimize,
@@ -73,7 +61,8 @@ pub fn view<'a>(tabs: &'a [Buffer], active: usize, maximized: bool, p: &Palette,
             Message::WindowClose,
             &p
         ),
-    ];
+    ]
+    .spacing(2);
     let strip = container(
         row![
             bar,
@@ -81,25 +70,16 @@ pub fn view<'a>(tabs: &'a [Buffer], active: usize, maximized: bool, p: &Palette,
             mouse_area(Space::new().width(Length::Fill).height(Length::Fill)).on_press(Message::WindowDrag),
             controls,
         ]
+        .spacing(4)
         .align_y(Alignment::Center),
     )
+    .padding([4, 6])
     .height(BODY)
     .style(move |_| container::Style {
-        background: Some(p.surface.into()),
+        background: Some(p.bg.into()),
         ..container::Style::default()
     });
     column![strip, hline(&p)].into()
-}
-
-/// A 1px vertical separator.
-fn rule<'a>(p: &Palette) -> Element<'a, Message> {
-    let c = p.border;
-    container(Space::new().width(1.0).height(Length::Fill))
-        .style(move |_| container::Style {
-            background: Some(c.into()),
-            ..container::Style::default()
-        })
-        .into()
 }
 
 /// A 1px horizontal separator.
@@ -127,23 +107,27 @@ fn control<'a>(icon: &'static [u8], message: Message, p: &Palette) -> Element<'a
     button(
         container(
             Svg::new(svg::Handle::from_memory(icon))
-                .width(16)
-                .height(16)
-                .style(move |_, _| svg::Style { color: Some(p.fg) }),
+                .width(14)
+                .height(14)
+                .style(move |_, _| svg::Style {
+                    color: Some(p.secondary),
+                }),
         )
-        .center(BODY),
+        .center(Length::Fill),
     )
+    .width(26)
+    .height(26)
     .padding(0)
     .on_press(message)
-    .style(move |_, status| flat(&p, status))
+    .style(move |_, status| flat(&p, status, 6.0))
     .into()
 }
 
-fn flat(p: &Palette, status: button::Status) -> button::Style {
+fn flat(p: &Palette, status: button::Status, radius: f32) -> button::Style {
     button::Style {
         background: (status != button::Status::Active).then(|| p.hover.into()),
         text_color: p.fg,
-        border: border::rounded(0),
+        border: border::rounded(radius),
         ..button::Style::default()
     }
 }
