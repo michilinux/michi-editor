@@ -69,6 +69,7 @@ pub enum Key {
     Save,
     Discard,
     Cancel,
+    UnsavedHint,
     Find,
     Replace,
     All,
@@ -114,6 +115,10 @@ pub fn text(lang: Lang, key: Key) -> &'static str {
         Save => ("Save", "Guardar"),
         Discard => ("Discard", "Descartar"),
         Cancel => ("Cancel", "Cancelar"),
+        UnsavedHint => (
+            "Unsaved changes will be permanently lost.",
+            "Los cambios sin guardar se perderán definitivamente.",
+        ),
         Find => ("Find", "Buscar"),
         Replace => ("Replace", "Reemplazar"),
         All => ("All", "Todo"),
@@ -213,13 +218,6 @@ pub fn cannot_encode(lang: Lang, encoding: &str, chars: &str) -> String {
     match lang {
         Lang::En => format!("{encoding} cannot encode: {chars}"),
         Lang::Es => format!("{encoding} no admite: {chars}"),
-    }
-}
-
-pub fn version(lang: Lang, number: &str) -> String {
-    match lang {
-        Lang::En => format!("Version {number}"),
-        Lang::Es => format!("Versión {number}"),
     }
 }
 
@@ -335,12 +333,6 @@ mod tests {
             "ISO-8859-2 cannot encode: €"
         );
         assert_eq!(cannot_encode(Lang::Es, "ISO-8859-2", "€"), "ISO-8859-2 no admite: €");
-    }
-
-    #[test]
-    fn the_version_line_keeps_the_number() {
-        assert_eq!(version(Lang::En, "0.1.0"), "Version 0.1.0");
-        assert_eq!(version(Lang::Es, "0.1.0"), "Versión 0.1.0");
     }
 
     #[test]

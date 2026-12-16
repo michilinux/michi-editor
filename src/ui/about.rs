@@ -1,65 +1,90 @@
+use iced::font::Weight;
 use iced::widget::svg::{self, Svg};
-use iced::widget::{Space, button, column, container, mouse_area, opaque, stack, text};
-use iced::{Element, Length};
+use iced::widget::{Space, button, column, container, mouse_area, opaque, row, stack, text};
+use iced::{Alignment, Element, Length, border};
 
-use crate::app::Message;
+use crate::app::{Message, ui_font};
 use crate::i18n::{self, Key, Lang};
 use crate::ui::theme::Palette;
 
-const WIDTH: f32 = 380.0;
+const WIDTH: f32 = 400.0;
 
 /// The "About" modal, over the same kind of scrim as the palette.
 pub fn view<'a>(p: &Palette, lang: Lang) -> Element<'a, Message> {
     let p = *p;
     let close = button(text(i18n::text(lang, Key::Close)).size(13).color(p.fg))
-        .padding([4, 16])
+        .padding([6, 16])
         .on_press(Message::AboutClose)
         .style(move |_, status| button::Style {
             background: Some(
                 if status == button::Status::Active {
-                    p.hover
+                    p.elevated
                 } else {
-                    p.accent_tint
+                    p.hover
                 }
                 .into(),
             ),
             text_color: p.fg,
-            border: iced::Border {
-                color: p.border,
-                ..p.edge()
-            },
+            border: p.rounded(6.0),
             ..button::Style::default()
         });
+    let badge = container(
+        text(format!("v{}", env!("CARGO_PKG_VERSION")))
+            .size(11)
+            .color(p.accent_text),
+    )
+    .padding([2, 8])
+    .style(move |_| container::Style {
+        background: Some(iced::Color { a: 0.14, ..p.accent }.into()),
+        border: border::rounded(999),
+        ..container::Style::default()
+    });
+    let title = row![
+        text("michi-editor")
+            .size(16)
+            .font(iced::Font {
+                weight: Weight::Bold,
+                ..ui_font()
+            })
+            .color(p.fg),
+        badge
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    let link = row![
+        Svg::new(svg::Handle::from_memory(
+            include_bytes!("../../assets/ui/link.svg").as_slice()
+        ))
+        .width(13)
+        .height(13)
+        .style(move |_, _| svg::Style { color: Some(p.faint) }),
+        text("github.com/michilinux/michi-editor").size(12).color(p.faint),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
     let panel = container(
         column![
             Svg::new(svg::Handle::from_memory(
                 include_bytes!("../../assets/logo.svg").as_slice()
             ))
-            .width(64)
-            .height(64),
-            text("michi-editor").size(21).color(p.accent_text),
-            text(i18n::version(lang, env!("CARGO_PKG_VERSION")))
-                .size(13)
-                .color(p.dim),
+            .width(44)
+            .height(44),
+            title,
+            text(i18n::text(lang, Key::Tagline)).size(13).color(p.fg),
+            text(i18n::text(lang, Key::Formats)).size(12).color(p.secondary),
+            text(i18n::text(lang, Key::License)).size(12).color(p.secondary),
+            link,
             Space::new().height(8.0),
-            text(i18n::text(lang, Key::Tagline)).size(14).color(p.fg),
-            text(i18n::text(lang, Key::Formats)).size(13).color(p.dim),
-            Space::new().height(8.0),
-            text(i18n::text(lang, Key::License)).size(13).color(p.dim),
-            text("github.com/michilinux/michi-editor").size(13).color(p.dim),
-            Space::new().height(12.0),
-            close,
+            row![Space::new().width(Length::Fill), close],
         ]
-        .spacing(4),
+        .spacing(6),
     )
     .width(WIDTH)
     .padding(20)
     .style(move |_| container::Style {
         background: Some(p.surface.into()),
-        border: iced::Border {
-            color: p.accent,
-            ..p.edge()
-        },
+        border: p.rounded(10.0),
+        shadow: Palette::shadow(),
         ..container::Style::default()
     });
     let scrim = container(Space::new().width(Length::Fill).height(Length::Fill)).style(|_| container::Style {
