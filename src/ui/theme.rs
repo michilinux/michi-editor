@@ -16,6 +16,12 @@ pub struct Palette {
     pub surface: Color,
     pub fg: Color,
     pub dim: Color,
+    /// The palette's secondary text.
+    pub secondary: Color,
+    /// Placeholders, shortcuts and the status bar's quiet items.
+    pub faint: Color,
+    /// A secondary button's fill: the palette's elevated surface.
+    pub elevated: Color,
     pub border: Color,
     pub accent: Color,
     /// The identity orange as text. On the light theme the palette asks for a darker variant.
@@ -43,6 +49,9 @@ impl Palette {
                 surface: Color::from_rgb8(0x28, 0x28, 0x28),
                 fg: Color::from_rgb8(0xF2, 0xF4, 0xF8),
                 dim: Color::from_rgb8(0xA8, 0xA8, 0xAA),
+                secondary: Color::from_rgb8(0xDF, 0xDF, 0xE0),
+                faint: Color::from_rgb8(0x8C, 0x8C, 0x8C),
+                elevated: Color::from_rgb8(0x48, 0x48, 0x48),
                 border: Color::from_rgb8(0x48, 0x48, 0x48),
                 accent: Color::from_rgb8(0xFF, 0x9F, 0x43),
                 accent_text: Color::from_rgb8(0xFF, 0x9F, 0x43),
@@ -60,6 +69,9 @@ impl Palette {
                 surface: Color::from_rgb8(0xFF, 0xFF, 0xFF),
                 fg: Color::from_rgb8(0x24, 0x24, 0x24),
                 dim: Color::from_rgb8(0x62, 0x62, 0x62),
+                secondary: Color::from_rgb8(0x62, 0x62, 0x62),
+                faint: Color::from_rgb8(0x8A, 0x8A, 0x86),
+                elevated: Color::from_rgb8(0xEA, 0xEA, 0xE8),
                 border: Color::from_rgb8(0xC9, 0xC9, 0xC5),
                 accent: Color::from_rgb8(0xFF, 0x9F, 0x43),
                 accent_text: Color::from_rgb8(0xA8, 0x54, 0x00),
@@ -89,6 +101,23 @@ impl Palette {
     pub fn kind_colors(&self) -> [Color; 6] {
         use Kind::*;
         [Comment, String, Number, Key, Heading, Punct].map(|k| self.kind_color(k))
+    }
+
+    /// The same 1px edge with rounded corners.
+    pub fn rounded(&self, radius: f32) -> Border {
+        Border {
+            radius: radius.into(),
+            ..self.edge()
+        }
+    }
+
+    /// The soft shadow under modals.
+    pub fn shadow() -> iced::Shadow {
+        iced::Shadow {
+            color: Color::from_rgba8(0, 0, 0, 0.55),
+            offset: iced::Vector::new(0.0, 16.0),
+            blur_radius: 40.0,
+        }
     }
 
     pub fn edge(&self) -> Border {
