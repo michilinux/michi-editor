@@ -1,12 +1,19 @@
-<p align="center">
-  <img src="assets/logo.svg" width="112" alt="michi-editor logo">
-</p>
+<p align="center"><img src="assets/logo.svg" alt="michi-editor" width="112"></p>
 
 <h1 align="center">michi-editor</h1>
 
-A light, fast plain-text editor for configuration files (INI/CONF, TOML, JSON, YAML) and Markdown, made for
-Michi Linux. Flat look, themed with Michi Carbonfox (dark and light). It draws on the CPU, so it needs no GPU
-drivers, and it is light on resources (see below).
+<p align="center">A light plain-text editor for configuration files and Markdown.</p>
+
+<p align="center">
+  <a href="https://github.com/michilinux/michi-editor/releases"><img alt="Release" src="https://img.shields.io/github/v/release/michilinux/michi-editor?include_prereleases&style=flat-square&labelColor=282828&color=FF9F43"></a>
+  <a href="https://github.com/michilinux/michi-editor/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/michilinux/michi-editor/ci.yml?style=flat-square&labelColor=282828&label=CI"></a>
+  <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-3A3A3A?style=flat-square&labelColor=282828">
+  <img alt="Rust 1.88 or newer" src="https://img.shields.io/badge/rust-1.88%2B-3A3A3A?style=flat-square&labelColor=282828&logo=rust&logoColor=white">
+</p>
+
+michi-editor edits configuration files (INI/CONF, TOML, JSON, YAML) and Markdown. It is made for Michi Linux, has a
+flat look and is themed with Michi Carbonfox, dark and light. It draws on the CPU, so it needs no GPU drivers, and it
+uses little memory (see below).
 
 <p align="center">
   <img src="assets/screenshots/dark.png" width="48%" alt="michi-editor, dark theme">
@@ -17,7 +24,7 @@ drivers, and it is light on resources (see below).
   <img src="assets/screenshots/palette.png" width="70%" alt="michi-editor, command palette open">
 </p>
 
-## Light on resources
+## Resource use
 
 Measured with the release build on Fedora, with the window open and idle, six seconds after the start:
 
@@ -26,8 +33,8 @@ Measured with the release build on Fedora, with the window open and idle, six se
 | A small file | about 23 MB | none (0 in 5 seconds) |
 | 50,000 lines | about 27 MB | none (0 in 5 seconds) |
 
-The binary is 8.8 MB. The text area draws only the rows you can see, so a large file costs about as much as a small
-one; the section on large files explains how.
+The binary is 8.8 MB. The text area draws only the rows in view, so a large file costs about as much as a small one.
+The section on large files explains how.
 
 ## Features
 
@@ -95,9 +102,9 @@ Kept in `$XDG_CONFIG_HOME/michi-editor/config.toml` (or `~/.config/michi-editor/
     font = "Fira Code"      # the text; any installed monospace family
     language = "en"         # or "es"; without it, the system's language
 
-The fonts are the ones the Michi Linux identity defines: **Ubuntu** for the interface and **Fira Code** for
-the text. Both are looked up by name through fontconfig, so nothing is bundled. Install Fira Code first; on Fedora it
-is `fira-code-fonts`. Without it the text falls back to the system's monospace font.
+The Michi Linux identity defines the fonts: Ubuntu for the interface and Fira Code for the text. Both are looked up by
+name through fontconfig and nothing is bundled. Install Fira Code first; on Fedora it is `fira-code-fonts`. Without
+it, the text uses the system's monospace font.
 
 ## Translating
 
