@@ -3,7 +3,7 @@ use iced::{Alignment, Element, Length, border};
 
 use crate::app::Message;
 use crate::i18n::{self, Key, Lang};
-use crate::ui::theme::Palette;
+use crate::ui::theme::{Palette, icon};
 
 pub struct State {
     pub query: String,
@@ -37,8 +37,8 @@ pub fn view<'a>(state: &'a State, count: usize, p: &Palette, lang: Lang) -> Elem
         field(i18n::text(lang, Key::Find), &state.query, Message::FindQuery)
             .id(find_id())
             .on_submit(Message::FindNext),
-        action("‹", Message::FindPrev, &p),
-        action("›", Message::FindNext, &p),
+        glyph(include_bytes!("../../assets/ui/previous.svg"), Message::FindPrev, &p),
+        glyph(include_bytes!("../../assets/ui/next.svg"), Message::FindNext, &p),
         text(format!("{count}")).size(13).color(p.dim),
     ]
     .spacing(6)
@@ -51,9 +51,11 @@ pub fn view<'a>(state: &'a State, count: usize, p: &Palette, lang: Lang) -> Elem
             .push(action(i18n::text(lang, Key::Replace), Message::ReplaceOne, &p))
             .push(action(i18n::text(lang, Key::All), Message::ReplaceAll, &p));
     }
-    bar = bar
-        .push(Space::new().width(Length::Fill))
-        .push(action("×", Message::FindClose, &p));
+    bar = bar.push(Space::new().width(Length::Fill)).push(glyph(
+        include_bytes!("../../assets/ui/close.svg"),
+        Message::FindClose,
+        &p,
+    ));
     container(bar.padding([4, 12]))
         .width(Length::Fill)
         .style(move |_| container::Style {
@@ -76,6 +78,21 @@ fn action<'a>(label: &'a str, message: Message, p: &Palette) -> Element<'a, Mess
             } else {
                 p.accent_text
             },
+            border: border::rounded(0),
+            ..button::Style::default()
+        })
+        .into()
+}
+
+/// An icon-only button, drawn like the text ones.
+fn glyph<'a>(bytes: &'static [u8], message: Message, p: &Palette) -> Element<'a, Message> {
+    let p = *p;
+    button(icon(bytes, 14.0, p.secondary))
+        .padding([4, 8])
+        .on_press(message)
+        .style(move |_, _| button::Style {
+            background: Some(p.hover.into()),
+            text_color: p.fg,
             border: border::rounded(0),
             ..button::Style::default()
         })

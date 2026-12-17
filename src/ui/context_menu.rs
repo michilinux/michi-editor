@@ -1,13 +1,13 @@
 //! The menu a right press over the text opens. It lists the editing actions and greys out the ones
 //! that cannot act now, so it never offers what would do nothing.
 
-use iced::widget::{Space, button, column, container, mouse_area, opaque, responsive, stack, text};
-use iced::{Element, Length, Padding, Point, Size, border};
+use iced::widget::{Space, button, column, container, mouse_area, opaque, responsive, row, stack, text};
+use iced::{Alignment, Element, Length, Padding, Point, Size, border};
 
 use crate::app::Message;
 use crate::i18n::{self, Key, Lang};
 use crate::ui::code_view::Editor;
-use crate::ui::theme::Palette;
+use crate::ui::theme::{Palette, icon};
 
 const WIDTH: f32 = 200.0;
 const ROW: f32 = 28.0;
@@ -91,21 +91,28 @@ pub fn view<'a>(at: Point, avail: Availability, p: &Palette, lang: Lang) -> Elem
 }
 
 fn panel<'a>(avail: Availability, p: Palette, lang: Lang) -> Element<'a, Message> {
-    let entry = |item: Item, key: Key| -> Element<'a, Message> {
+    let entry = |item: Item, key: Key, glyph: &'static [u8]| -> Element<'a, Message> {
         let enabled = avail.allows(item);
-        button(text(i18n::text(lang, key)).size(14))
-            .width(Length::Fill)
-            .height(Length::Fixed(ROW))
-            .padding([5, 12])
-            .on_press_maybe(enabled.then_some(Message::ContextItem(item)))
-            .style(move |_, status| button::Style {
-                background: (enabled && matches!(status, button::Status::Hovered | button::Status::Pressed))
-                    .then(|| p.hover.into()),
-                text_color: if enabled { p.fg } else { p.dim },
-                border: border::rounded(0),
-                ..button::Style::default()
-            })
-            .into()
+        button(
+            row![
+                icon(glyph, 14.0, if enabled { p.secondary } else { p.faint }),
+                text(i18n::text(lang, key)).size(14)
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .width(Length::Fill)
+        .height(Length::Fixed(ROW))
+        .padding([5, 12])
+        .on_press_maybe(enabled.then_some(Message::ContextItem(item)))
+        .style(move |_, status| button::Style {
+            background: (enabled && matches!(status, button::Status::Hovered | button::Status::Pressed))
+                .then(|| p.hover.into()),
+            text_color: if enabled { p.fg } else { p.dim },
+            border: border::rounded(0),
+            ..button::Style::default()
+        })
+        .into()
     };
     let separator =
         container(
@@ -119,14 +126,18 @@ fn panel<'a>(avail: Availability, p: Palette, lang: Lang) -> Element<'a, Message
         .padding([4, 0]);
 
     let items = column![
-        entry(Item::Undo, Key::Undo),
-        entry(Item::Redo, Key::Redo),
+        entry(Item::Undo, Key::Undo, include_bytes!("../../assets/ui/undo.svg")),
+        entry(Item::Redo, Key::Redo, include_bytes!("../../assets/ui/redo.svg")),
         separator,
-        entry(Item::Cut, Key::Cut),
-        entry(Item::Copy, Key::Copy),
-        entry(Item::Paste, Key::Paste),
-        entry(Item::Delete, Key::Delete),
-        entry(Item::SelectAll, Key::SelectAll),
+        entry(Item::Cut, Key::Cut, include_bytes!("../../assets/ui/cut.svg")),
+        entry(Item::Copy, Key::Copy, include_bytes!("../../assets/ui/copy.svg")),
+        entry(Item::Paste, Key::Paste, include_bytes!("../../assets/ui/paste.svg")),
+        entry(Item::Delete, Key::Delete, include_bytes!("../../assets/ui/delete.svg")),
+        entry(
+            Item::SelectAll,
+            Key::SelectAll,
+            include_bytes!("../../assets/ui/select-all.svg")
+        ),
     ];
     container(items)
         .width(WIDTH)

@@ -39,6 +39,14 @@ pub struct Palette {
     pub heading: Color,
 }
 
+/// A line icon (`currentColor` SVG) tinted `color`.
+pub fn icon<'a>(bytes: &'static [u8], size: f32, color: Color) -> iced::widget::Svg<'a> {
+    iced::widget::Svg::new(iced::widget::svg::Handle::from_memory(bytes))
+        .width(size)
+        .height(size)
+        .style(move |_, _| iced::widget::svg::Style { color: Some(color) })
+}
+
 impl Palette {
     pub fn of(variant: Variant) -> Palette {
         // Michi Carbonfox (michilinux-pkgs/shared/themes). Syntax colours are the functional ones:

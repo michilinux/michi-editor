@@ -4,8 +4,8 @@ use iced::{Alignment, Element, Length, border};
 
 use crate::app::Message;
 use crate::i18n::{self, Key};
-use crate::palette::{Open, Step};
-use crate::ui::theme::Palette;
+use crate::palette::{Command, Open, Step};
+use crate::ui::theme::{Palette, icon};
 
 const WIDTH: f32 = 480.0;
 /// Enough for the longest list (the encodings), so nothing is hidden below the fold.
@@ -17,6 +17,26 @@ fn shortcut(open: &Open, i: usize) -> &'static str {
         Step::Commands => crate::palette::Command::ALL[i].shortcut().unwrap_or(""),
         _ => "",
     }
+}
+
+/// The icon of entry `i`; only the command list has them.
+fn command_icon(open: &Open, i: usize) -> Option<&'static [u8]> {
+    use crate::palette::Command::*;
+    if open.step != Step::Commands {
+        return None;
+    }
+    Some(match Command::ALL[i] {
+        Open => include_bytes!("../../assets/ui/open.svg").as_slice(),
+        SaveAs => include_bytes!("../../assets/ui/save.svg"),
+        Find => include_bytes!("../../assets/ui/search.svg"),
+        Replace => include_bytes!("../../assets/ui/replace.svg"),
+        ChangeTheme => include_bytes!("../../assets/ui/theme.svg"),
+        ToggleWrap => include_bytes!("../../assets/ui/wrap.svg"),
+        ChangeSyntax => include_bytes!("../../assets/ui/syntax.svg"),
+        ReopenWithEncoding | SaveWithEncoding => include_bytes!("../../assets/ui/encoding.svg"),
+        ChangeLanguage => include_bytes!("../../assets/ui/language.svg"),
+        About => include_bytes!("../../assets/ui/about.svg"),
+    })
 }
 
 pub fn input_id() -> iced::widget::Id {
@@ -39,13 +59,15 @@ pub fn view<'a>(open: &'a Open, p: &Palette) -> Element<'a, Message> {
             ..container::Style::default()
         });
         let keys = shortcut(open, i);
-        let mut line = row![
-            bar,
-            Space::new().width(9.0),
-            text(labels[i].clone()).size(14),
-            Space::new().width(Length::Fill)
-        ]
-        .align_y(Alignment::Center);
+        let mut line = row![bar, Space::new().width(9.0)].align_y(Alignment::Center);
+        if let Some(glyph) = command_icon(open, i) {
+            line = line
+                .push(icon(glyph, 14.0, if selected { p.fg } else { p.secondary }))
+                .push(Space::new().width(8.0));
+        }
+        line = line
+            .push(text(labels[i].clone()).size(14))
+            .push(Space::new().width(Length::Fill));
         if !keys.is_empty() {
             line = line.push(
                 container(text(keys).size(11).font(iced::Font::MONOSPACE).color(p.faint))

@@ -1,11 +1,10 @@
-use iced::widget::svg::{self, Svg};
 use iced::widget::{Space, button, column, container, mouse_area, row, text};
 use iced::{Alignment, Element, Length, border};
 
 use crate::app::Message;
 use crate::buffer::Buffer;
 use crate::i18n::Lang;
-use crate::ui::theme::Palette;
+use crate::ui::theme::{Palette, icon};
 
 pub const HEIGHT: f32 = 40.0;
 /// The bar without the 1px line under it.
@@ -43,21 +42,22 @@ pub fn view<'a>(tabs: &'a [Buffer], active: usize, maximized: bool, p: &Palette,
                 .on_middle_press(Message::CloseTab(i)),
         );
     }
-    let new = button(container(text("+").size(16).color(p.secondary)).center(Length::Fill))
-        .width(26)
-        .height(26)
-        .padding(0)
-        .on_press(Message::NewTab)
-        .style(move |_, status| flat(&p, status, 6.0));
+    let new =
+        button(container(icon(include_bytes!("../../assets/ui/tab-new.svg"), 14.0, p.secondary)).center(Length::Fill))
+            .width(26)
+            .height(26)
+            .padding(0)
+            .on_press(Message::NewTab)
+            .style(move |_, status| flat(&p, status, 6.0));
     let controls = row![
         control(
-            include_bytes!("../../assets/window/michi-minimizar-negra.svg"),
+            include_bytes!("../../assets/window/minimize.svg"),
             Message::WindowMinimize,
             &p
         ),
         control(maximize_icon(maximized), Message::WindowMaximize, &p),
         control(
-            include_bytes!("../../assets/window/michi-cerrar-negra.svg"),
+            include_bytes!("../../assets/window/close.svg"),
             Message::WindowClose,
             &p
         ),
@@ -96,31 +96,21 @@ fn hline<'a>(p: &Palette) -> Element<'a, Message> {
 
 fn maximize_icon(maximized: bool) -> &'static [u8] {
     if maximized {
-        include_bytes!("../../assets/window/michi-restaurar-negra.svg")
+        include_bytes!("../../assets/window/restore.svg")
     } else {
-        include_bytes!("../../assets/window/michi-maximizar-negra.svg")
+        include_bytes!("../../assets/window/maximize.svg")
     }
 }
 
-fn control<'a>(icon: &'static [u8], message: Message, p: &Palette) -> Element<'a, Message> {
+fn control<'a>(bytes: &'static [u8], message: Message, p: &Palette) -> Element<'a, Message> {
     let p = *p;
-    button(
-        container(
-            Svg::new(svg::Handle::from_memory(icon))
-                .width(14)
-                .height(14)
-                .style(move |_, _| svg::Style {
-                    color: Some(p.secondary),
-                }),
-        )
-        .center(Length::Fill),
-    )
-    .width(26)
-    .height(26)
-    .padding(0)
-    .on_press(message)
-    .style(move |_, status| flat(&p, status, 6.0))
-    .into()
+    button(container(icon(bytes, 14.0, p.secondary)).center(Length::Fill))
+        .width(26)
+        .height(26)
+        .padding(0)
+        .on_press(message)
+        .style(move |_, status| flat(&p, status, 6.0))
+        .into()
 }
 
 fn flat(p: &Palette, status: button::Status, radius: f32) -> button::Style {

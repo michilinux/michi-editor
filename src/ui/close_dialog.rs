@@ -17,7 +17,7 @@ const WIDTH: f32 = 440.0;
 pub fn view<'a>(index: usize, name: &str, p: &Palette, lang: Lang) -> Element<'a, Message> {
     let p = *p;
     let icon = Svg::new(svg::Handle::from_memory(
-        include_bytes!("../../assets/ui/warning.svg").as_slice(),
+        include_bytes!("../../assets/ui/document-warning.svg").as_slice(),
     ))
     .width(22)
     .height(22)
