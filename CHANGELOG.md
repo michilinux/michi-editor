@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The interface follows the Michi UI Guidelines: floating pill tabs, a rounded command palette with an orange selection bar and keycap shortcuts, rounded About and unsaved-changes dialogs, and a compact status bar without separators.
+
 ## 0.1.0 - 2026-12-11
 
 - Closing a tab with unsaved changes asks in a dialog over the editor: save, discard or cancel.
