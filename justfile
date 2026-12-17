@@ -76,6 +76,8 @@ release ver:
     fi
     # the release entry AppStream shows, unless the metainfo already has it
     meta=dist/com.michilinux.MichiEditor.metainfo.xml
+    # a stable release drops the rc entries: AppStream wants the versions in order, and 0.1.0-rc1 sorts after 0.1.0
+    [[ $v == *-rc* ]] || sed -i '/<release version="[^"]*-rc[0-9]*"/d' "$meta"
     grep -q "version=\"$v\"" "$meta" || sed -i "s|<releases>|<releases>\n    <release version=\"$v\" date=\"$(date +%F)\"/>|" "$meta"
     sed -i "s/^## Unreleased$/## Unreleased\n\n## $v - $(date +%F)/" CHANGELOG.md
     git commit -qam "michi-editor $v"
