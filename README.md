@@ -26,7 +26,7 @@ uses little memory (see below).
 
 ## Resource use
 
-Measured with the release build on Fedora, with the window open and idle, six seconds after the start:
+Measured with the release build, with the window open and idle, six seconds after the start:
 
 | File | Memory | CPU while idle |
 |---|---|---|
@@ -103,8 +103,8 @@ Kept in `$XDG_CONFIG_HOME/michi-editor/config.toml` (or `~/.config/michi-editor/
     language = "en"         # or "es"; without it, the system's language
 
 The Michi Linux identity defines the fonts: Ubuntu for the interface and Fira Code for the text. Both are looked up by
-name through fontconfig and nothing is bundled. Install Fira Code first; on Fedora it is `fira-code-fonts`. Without
-it, the text uses the system's monospace font.
+name through fontconfig and nothing is bundled. Install Fira Code first. Without it,
+the text uses the system's monospace font.
 
 ## Translating
 
