@@ -92,12 +92,12 @@ Kept in `$XDG_CONFIG_HOME/michi-editor/config.toml` (or `~/.config/michi-editor/
 `key = "value"` lines:
 
     theme = "dark"          # or "light"
-    font = "Hack"           # the text; any installed monospace family
+    font = "Fira Code"      # the text; any installed monospace family
     language = "en"         # or "es"; without it, the system's language
 
-The fonts are the ones the Michi Linux identity defines: **Ubuntu** for the interface and **Hack** for the
-text. Both are looked up by name through fontconfig, so nothing is bundled. Install Hack first; on Fedora it is
-`source-foundry-hack-fonts`. Without it the text falls back to the system's monospace font.
+The fonts are the ones the Michi Linux identity defines: **Ubuntu** for the interface and **Fira Code** for
+the text. Both are looked up by name through fontconfig, so nothing is bundled. Install Fira Code first; on Fedora it
+is `fira-code-fonts`. Without it the text falls back to the system's monospace font.
 
 ## Translating
 

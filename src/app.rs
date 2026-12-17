@@ -18,9 +18,9 @@ use crate::ui::findbar;
 use crate::ui::theme::{Palette, Variant};
 use crate::ui::{about, palette as palette_ui, statusbar, tabbar};
 
-/// The interface font, as the distribution defines it (Ubuntu), and the text font (Hack). Both are
+/// The interface font, as the distribution defines it (Ubuntu), and the text font (Fira Code). Both are
 /// looked up by name through fontconfig, so nothing is bundled.
-pub const EDITOR_FONT: &str = "Hack";
+pub const EDITOR_FONT: &str = "Fira Code";
 pub const UI_FONT: &str = "Ubuntu";
 
 pub fn ui_font() -> iced::Font {
@@ -1374,14 +1374,14 @@ mod tests {
     }
 
     #[test]
-    fn the_text_is_hack_and_the_interface_is_ubuntu_as_the_distro_defines() {
+    fn the_text_is_fira_code_and_the_interface_is_ubuntu_as_the_distro_defines() {
         let (app, _) = App::with_config(english(), None);
-        assert_eq!(app.settings.font, iced::Font::with_name("Hack"));
+        assert_eq!(app.settings.font, iced::Font::with_name("Fira Code"));
         assert_eq!(ui_font(), iced::Font::with_name("Ubuntu"));
     }
 
     #[test]
-    fn a_font_in_the_config_replaces_hack_for_the_text() {
+    fn a_font_in_the_config_replaces_fira_code_for_the_text() {
         let config = Config {
             font: Some("DejaVu Sans Mono".into()),
             ..english()
