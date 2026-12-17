@@ -6,7 +6,7 @@ set -euo pipefail
 bin=$1 out=$2
 root=$(cd "$(dirname "$0")/../.." && pwd)
 ver=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)
-id=io.github.michilinux.MichiEditor
+id=com.michilinux.MichiEditor
 tool=${APPIMAGETOOL:-appimagetool}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

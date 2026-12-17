@@ -23,9 +23,9 @@ cp -a %{stagedir}/. %{buildroot}/
 
 %files
 /usr/bin/michi-editor
-/usr/share/applications/io.github.michilinux.MichiEditor.desktop
-/usr/share/metainfo/io.github.michilinux.MichiEditor.metainfo.xml
-/usr/share/icons/hicolor/scalable/apps/io.github.michilinux.MichiEditor.svg
-/usr/share/icons/hicolor/symbolic/apps/io.github.michilinux.MichiEditor-symbolic.svg
+/usr/share/applications/com.michilinux.MichiEditor.desktop
+/usr/share/metainfo/com.michilinux.MichiEditor.metainfo.xml
+/usr/share/icons/hicolor/scalable/apps/com.michilinux.MichiEditor.svg
+/usr/share/icons/hicolor/symbolic/apps/com.michilinux.MichiEditor-symbolic.svg
 /usr/share/licenses/michi-editor/LICENSE
 /usr/share/doc/michi-editor/README.md

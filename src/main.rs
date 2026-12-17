@@ -49,7 +49,7 @@ fn main() -> iced::Result {
         // Closing asks about unsaved tabs first; the app closes the window itself.
         exit_on_close_request: false,
         platform_specific: window::settings::PlatformSpecific {
-            application_id: "io.github.michilinux.MichiEditor".into(),
+            application_id: "com.michilinux.MichiEditor".into(),
             ..Default::default()
         },
         ..Default::default()

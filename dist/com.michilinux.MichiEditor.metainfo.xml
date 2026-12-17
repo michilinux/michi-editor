@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>io.github.michilinux.MichiEditor</id>
+  <id>com.michilinux.MichiEditor</id>
   <name>Michi Editor</name>
   <summary>Plain-text editor for configuration files and Markdown</summary>
-  <developer id="io.github.michilinux">
+  <developer id="com.michilinux">
     <name>Michi Linux</name>
   </developer>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
-  <launchable type="desktop-id">io.github.michilinux.MichiEditor.desktop</launchable>
+  <launchable type="desktop-id">com.michilinux.MichiEditor.desktop</launchable>
   <description>
     <p>
       A light, fast plain-text editor for configuration files (INI/CONF, TOML, JSON, YAML) and Markdown, themed with

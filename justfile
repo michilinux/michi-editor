@@ -75,7 +75,7 @@ release ver:
         cargo update -w --offline -q
     fi
     # the release entry AppStream shows, unless the metainfo already has it
-    meta=dist/io.github.michilinux.MichiEditor.metainfo.xml
+    meta=dist/com.michilinux.MichiEditor.metainfo.xml
     grep -q "version=\"$v\"" "$meta" || sed -i "s|<releases>|<releases>\n    <release version=\"$v\" date=\"$(date +%F)\"/>|" "$meta"
     sed -i "s/^## Unreleased$/## Unreleased\n\n## $v - $(date +%F)/" CHANGELOG.md
     git commit -qam "michi-editor $v"
