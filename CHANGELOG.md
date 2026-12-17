@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The text uses Fira Code instead of Hack. Fira Code must be installed; without it the text uses the system's monospace font.
 - The interface follows the Michi UI Guidelines: floating pill tabs, a rounded command palette with an orange selection bar and keycap shortcuts, rounded About and unsaved-changes dialogs, and a compact status bar without separators. Tabs, the find bar, the context menu and the command palette use line icons.
 
 ## 0.1.0 - 2026-12-11
